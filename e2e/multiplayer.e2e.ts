@@ -35,11 +35,19 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     await guest.goto(invite);
     await expect(guest.locator('#online-code')).toHaveText(await host.locator('#online-code').innerText());
     const [hostSwing] = await Promise.all([
-      swingAtNextBall(host, null, 1, true),
+      swingAtNextBall(host),
       guest.locator('#online-pointer').click(),
     ]);
     expect(hostSwing.timing).not.toBeNull();
-    const guestSwing = await swingAtNextBall(guest, null, -1, true);
+    const [guestSwing] = await Promise.all([
+      swingAtNextBall(guest, null, -1, 0.55),
+      expect(host.locator('#flash')).toHaveText('Opponent: Topspin', { timeout: 12_000 }),
+      guest.waitForFunction(() => {
+        const flash = document.querySelector('#flash');
+        return flash?.textContent === 'Topspin!' && Number(getComputedStyle(flash).opacity) > 0;
+      }, undefined, { timeout: 12_000 }),
+    ]);
+    expect(guestSwing.contact).toBe(true);
     expect(guestSwing.timing).not.toBeNull();
     await Promise.all([awaitRally(host, 2), awaitRally(guest, 2)]);
     await Promise.all([
@@ -73,7 +81,7 @@ test('both players see mirrored results after a full match and can return home',
     const guest = await guestBrowser.newPage({ viewport });
     await guest.goto(invite);
     const [hostSwing] = await Promise.all([
-      swingAtNextBall(host, null, 1, true),
+      swingAtNextBall(host),
       guest.locator('#online-pointer').click(),
     ]);
     expect(hostSwing.timing).not.toBeNull();

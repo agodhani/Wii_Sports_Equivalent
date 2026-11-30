@@ -5,7 +5,9 @@ import { StateSync } from '../src/multiplayer/session';
 const contact: Contact = {
   id: 1, receiver: 'host', at: 2, side: 'forehand', pos: { x: 1, y: 1, z: 9.8 },
 };
-const swing: SwingInput = { type: 'swing', shot: 1, offset: 0, side: 'forehand', speed: 6, direction: 0.5 };
+const swing: SwingInput = {
+  type: 'swing', shot: 1, offset: 0, side: 'forehand', speed: 6, direction: 0.5, shotType: 'flat',
+};
 const hands = { host: 'right', guest: 'right' } as const;
 
 describe('multiplayer singles', () => {
@@ -77,6 +79,8 @@ describe('multiplayer singles', () => {
     expect(guest.accept(resumed)).toBe(false);
     expect(guest.accept(scored)).toBe(false);
     expect(guest.accept({ ...scored, seq: scored.seq + 1, ball: { pos: null } })).toBe(false);
+    expect(guest.accept({ ...scored, seq: scored.seq + 1, shotType: 'unknown' })).toBe(false);
+    expect(guest.accept({ ...before, seq: scored.seq + 1, ball: { ...before.ball, spin: 'topspin' } })).toBe(false);
     expect(guest.snapshot).toMatchObject({ scores: { host: 0, guest: 1 }, phase: 'serving' });
   });
 

@@ -5,6 +5,8 @@ friend. Open the link in a second browser and choose camera or mouse/touch on
 each side. Each player sees their own avatar and score first. The host scores
 the match using first-to-seven scoring and automatic alternating serves. No
 webcam video or pose landmarks are sent to the peer or signaling server.
+Flat shots, topspin, lobs, and slices use the same gestures as solo play.
+Both players see a label when an opponent or their own return uses a special shot.
 
 If the connection drops, the match pauses. The open tabs try to reconnect; if
 the peer is still unavailable after eight seconds, the match ends and returns

@@ -60,7 +60,7 @@ export function netClearingServeSpeed(): number {
   let above = MIN_SWING_SPEED + SWING_SPEED_RANGE;
   for (let i = 0; i < 20; i++) {
     const speed = (below + above) / 2;
-    const shot = serveShot('player', 'deuce', { speed, side: 'forehand', timestamp: 0, direction: -1 });
+    const shot = serveShot('player', 'deuce', { speed, side: 'forehand', timestamp: 0, direction: -1, shotType: 'flat' });
     if (serveFlight('player', 'deuce', shot).hitNet) below = speed;
     else above = speed;
   }

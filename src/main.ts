@@ -32,6 +32,8 @@ import type {
 } from './types';
 
 const PLAYER_Z = 11;
+const SHOT_LABELS = { topspin: 'Topspin', lob: 'Lob', slice: 'Slice' };
+const SHOT_HINT = 'Sideways for flat · brush up for topspin · lift steeply for lob · swing down for slice';
 const POINTER_SERVE_THRESHOLD = pointerStrengthForSwingSpeed(netClearingServeSpeed());
 
 // Calibration: how vigorously the playing hand must wave to start the match.
@@ -155,6 +157,7 @@ async function main() {
   /** Leave the menu: stop the demo rally and put the camera back in play framing. */
   function leaveMenu() {
     demo = null;
+    hintCleared = false;
     playerX = 0;
     scene.setPlayerX(0);
     scene.setBallVisible(false);
@@ -330,8 +333,12 @@ async function main() {
     if (state.rally !== onlineRally) {
       if (state.rally > onlineRally) {
         sfx.hit(0.5);
-        if (state.contact?.receiver !== room.role) hud.flash('Nice return!', 'good');
-        else scene.cpuSwing();
+        const shotLabel = state.shotType && state.shotType !== 'flat' ? SHOT_LABELS[state.shotType] : null;
+        if (state.contact?.receiver !== room.role) hud.flash(shotLabel ? `${shotLabel}!` : 'Nice return!', 'good');
+        else {
+          scene.cpuSwing();
+          if (shotLabel) hud.flash(`Opponent: ${shotLabel}`);
+        }
       }
       onlineRally = state.rally;
       hud.setRally(onlineRally);
@@ -357,21 +364,34 @@ async function main() {
     }
   }
 
+  function pointerSample(e: PointerEvent) {
+    return {
+      t: e.timeStamp / 1000, // same clock as performance.now()
+      x: e.clientX / window.innerWidth,
+      y: e.clientY / window.innerWidth,
+    };
+  }
+
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
+    window.addEventListener(type, (e) => {
+      if (inputMode !== 'pointer' || e.pointerType !== 'touch' || !e.isPrimary) return;
+      if (type === 'pointerdown') pointerDetector.beginContact(pointerSample(e));
+      else pointerDetector.reset();
+    });
+  }
+
   window.addEventListener('pointermove', (e) => {
-    if (inputMode !== 'pointer') return;
+    if (inputMode !== 'pointer' || (e.pointerType === 'touch' && !e.isPrimary)) return;
     // Coalesced events recover the sub-frame motion Chrome batches per frame —
     // the difference between a 120 Hz and a 60 Hz swing measurement.
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of events.length ? events : [e]) {
+      const sample = pointerSample(ev);
       pointerPos = {
-        x: ev.clientX / window.innerWidth,
+        x: sample.x,
         y: ev.clientY / window.innerHeight,
       };
-      const swing = pointerDetector.update({
-        t: ev.timeStamp / 1000, // same clock as performance.now()
-        x: pointerPos.x,
-        y: pointerPos.y,
-      });
+      const swing = pointerDetector.update(sample);
       if (swing) pendingPointerSwing = swing;
     }
   });
@@ -426,9 +446,7 @@ async function main() {
     servePromptPending = playerServing && match.serveAttempt === 2;
     hud.setHint(playerServing
       ? servePromptPending ? null : playerServeHint()
-      : inputMode === 'pointer' && !hintCleared
-        ? 'Swipe sideways across the screen as the ball reaches you'
-        : null);
+      : hintCleared ? null : SHOT_HINT);
   }
 
   function playerServeHint(): string {
@@ -873,8 +891,9 @@ async function main() {
               stats.swings++;
               stats.offSumS += off;
               const perfect = off < 0.05;
+              const timing = perfect ? 'Perfect!' : swing.timestamp < incoming.idealContactTime ? 'Early!' : 'Late!';
               hud.flash(
-                perfect ? 'Perfect!' : swing.timestamp < incoming.idealContactTime ? 'Early!' : 'Late!',
+                swing.shotType === 'flat' ? timing : `${SHOT_LABELS[swing.shotType]}! · ${timing}`,
                 perfect ? 'great' : 'good',
               );
               pendingPerfect = perfect;

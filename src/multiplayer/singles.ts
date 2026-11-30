@@ -1,6 +1,6 @@
-import { launchBall, predictAtZ, stepBall, timeToReachZ, type BallState } from '../game/ball';
+import { launchBall, predictAtZ, stepBall, type BallState } from '../game/ball';
 import { CONTACT_WINDOW_S, resolveHit } from '../game/hit';
-import type { Handedness, ShotCommand, Side, SwingEvent, Vec3 } from '../types';
+import type { Handedness, ShotCommand, ShotType, Side, SwingEvent, Vec3 } from '../types';
 import type { Role } from './transport';
 
 type Phase = 'serving' | 'rally' | 'gameover';
@@ -14,6 +14,7 @@ export interface Snapshot {
   ball: BallState | null;
   contact: Contact | null;
   rally: number;
+  shotType: ShotType | null;
   winner: Role | null;
 }
 export interface SwingInput {
@@ -23,6 +24,7 @@ export interface SwingInput {
   side: Side;
   speed: number;
   direction: number;
+  shotType: ShotType;
 }
 
 export const other = (role: Role): Role => role === 'host' ? 'guest' : 'host';
@@ -42,7 +44,7 @@ export function returnShot(input: SwingInput, contact: Contact): ShotCommand | n
 export function swingInput(swing: SwingEvent, contact: Contact, localContactAt: number): SwingInput {
   return {
     type: 'swing', shot: contact.id, offset: swing.timestamp - localContactAt,
-    side: swing.side, speed: swing.speed, direction: swing.direction,
+    side: swing.side, speed: swing.speed, direction: swing.direction, shotType: swing.shotType,
   };
 }
 
@@ -61,6 +63,7 @@ export class Singles {
   private contact: Contact | null = null;
   private pending: ShotCommand | null = null;
   private rally = 0;
+  private shotType: ShotType | null = null;
   private seq = 0;
   private shot = 0;
   private serveAt = 0;
@@ -144,10 +147,12 @@ export class Singles {
   private launch(from: Vec3, shot: ShotCommand, receiver: Role, now: number, hand: Handedness): void {
     this.ball = launchBall(from, shot);
     const plane = PLANE * sign(receiver);
-    const at = now + (timeToReachZ(this.ball, plane) ?? 0);
-    const pos = predictAtZ(this.ball, plane)?.pos ?? from;
+    const predicted = predictAtZ(this.ball, plane, FRAME_STEP);
+    const at = now + (predicted?.t ?? 0);
+    const pos = predicted?.pos ?? from;
     const side = (shot.targetX * sign(receiver) >= 0) === (hand === 'right') ? 'forehand' : 'backhand';
     this.contact = { id: ++this.shot, receiver, at, side, pos };
+    this.shotType = shot.shotType ?? null;
     this.pending = null;
     this.bounced = false;
     this.reachedPlane = false;
@@ -157,6 +162,7 @@ export class Singles {
     this.scores[winner]++;
     this.ball = null;
     this.contact = null;
+    this.shotType = null;
     this.pending = null;
     if (this.scores[winner] >= WIN_SCORE) {
       this.phase = 'gameover';
@@ -173,7 +179,7 @@ export class Singles {
     return {
       seq: ++this.seq, at: now, phase: this.phase, paused: this.pausedAt !== null,
       scores: { ...this.scores },
-      ball: this.ball, contact: this.contact, rally: this.rally,
+      ball: this.ball, contact: this.contact, rally: this.rally, shotType: this.shotType,
       winner: this.winner,
     };
   }

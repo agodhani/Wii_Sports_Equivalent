@@ -8,12 +8,13 @@ const clock = () => performance.now() / 1000;
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isRole = (v: unknown): v is Role => v === 'host' || v === 'guest';
 const isSide = (v: unknown) => v === 'forehand' || v === 'backhand';
+const isShotType = (v: unknown) => v === 'flat' || v === 'topspin' || v === 'lob' || v === 'slice';
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 const vec = (v: unknown) => object(v) && finite(v.x) && finite(v.y) && finite(v.z);
 const counter = (v: unknown): v is number => finite(v) && v >= 0 && Number.isSafeInteger(v);
 
 export function isSwing(v: Record<string, unknown>): v is Record<string, unknown> & SwingInput {
-  return v.type === 'swing' && counter(v.shot) && isSide(v.side) && finite(v.offset) &&
+  return v.type === 'swing' && counter(v.shot) && isSide(v.side) && isShotType(v.shotType) && finite(v.offset) &&
     finite(v.speed) && v.speed >= 0 && finite(v.direction) && Math.abs(v.direction) <= 1;
 }
 
@@ -23,9 +24,11 @@ export class StateSync {
   accept(v: unknown): boolean {
     if (!object(v) || !counter(v.seq) || v.seq <= (this.snapshot?.seq ?? 0) ||
         !finite(v.at) || (v.phase !== 'serving' && v.phase !== 'rally' && v.phase !== 'gameover') ||
-        typeof v.paused !== 'boolean' || !counter(v.rally) || !object(v.scores) ||
+        typeof v.paused !== 'boolean' || !counter(v.rally) || (v.shotType !== null && !isShotType(v.shotType)) ||
+        !object(v.scores) ||
         !counter(v.scores.host) || !counter(v.scores.guest) || (v.winner !== null && !isRole(v.winner)) ||
-        (v.ball !== null && (!object(v.ball) || !vec(v.ball.pos) || !vec(v.ball.vel))) ||
+        (v.ball !== null && (!object(v.ball) || !vec(v.ball.pos) || !vec(v.ball.vel) ||
+          (v.ball.spin !== undefined && v.ball.spin !== 0 && v.ball.spin !== 1 && v.ball.spin !== -1))) ||
         (v.contact !== null && (!object(v.contact) || !counter(v.contact.id) || !isRole(v.contact.receiver) ||
           !finite(v.contact.at) || !isSide(v.contact.side) || !vec(v.contact.pos)))) return false;
     this.snapshot = v as unknown as Snapshot;

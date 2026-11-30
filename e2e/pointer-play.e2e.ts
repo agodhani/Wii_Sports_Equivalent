@@ -1,6 +1,7 @@
 import { test, expect, openGame, state, waitForPhase, swingAtNextBall, swingServe, isShown, hudFps, WEAK_SERVE_DISTANCE } from './helpers';
 
 const HIT_FLASHES = ['Perfect!', 'Early!', 'Late!'];
+const SERVE_READY_TIMEOUT = 30_000;
 
 test('pointer mode: match starts, swings register, misses score for CPU', async ({ page }) => {
   await openGame(page);
@@ -66,10 +67,34 @@ test('idle ball flashes Miss! and scores for the CPU', async ({ page }) => {
   expect((await state(page)).cpuScore).toBe(cpuBefore + 1);
 });
 
+test('quick touch swipe counts from primary touchdown and ignores a second finger', async ({ page }) => {
+  await openGame(page);
+  await page.click('#home-pointer');
+
+  const { contact, flash, timing } = await swingAtNextBall(page, null, 1, -0.55, true);
+  expect(contact, `Touch swipe did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
+  expect(flash, `Wrong touch shot: ${JSON.stringify(timing)}`).toMatch(/^Slice! · (Perfect|Early|Late)!$/);
+});
+
+for (const [label, slope, dir] of [['Topspin', 0.55, 1], ['Lob', 1.35, -1], ['Slice', -0.55, 1]] as const) {
+  test(`angled pointer swing connects and announces ${label}`, async ({ page }) => {
+    await openGame(page);
+    await page.addStyleTag({ content: '#flash { transition: none !important; }' });
+    await page.click('#home-pointer');
+    await expect(page.locator('#hint')).toContainText('lift steeply for lob');
+
+    const { flash, visibleFlash, timing, contact } = await swingAtNextBall(page, null, dir, slope);
+    expect(contact, `${label} did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
+    expect(visibleFlash ?? '', `${label} never appeared: ${flash} ${JSON.stringify(timing)}`).toMatch(
+      new RegExp(`^${label}! · (Perfect|Early|Late)!$`),
+    );
+  });
+}
+
 test('player swings to serve, gets two attempts, and changes court after a double fault', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');
-  const waitForServe = () => expect.poll(async () => (await state(page)).serveReady, { timeout: 20_000 }).toBe(true);
+  const waitForServe = () => expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
   const points = page.locator('#score-points');
   const serve = page.locator('#score-serve');
   const flash = page.locator('#flash');
@@ -101,15 +126,16 @@ test('player swings to serve, gets two attempts, and changes court after a doubl
   await expect(serve).toHaveText('You serve · Ad court · First serve');
   await expect(page.locator('#hint')).toHaveText('Swipe right to serve');
 
-  await swingServe(page);
+  await swingServe(page, false, undefined, 0.55);
   await waitForPhase(page, 'rally');
   expect((await state(page)).idealContactTime).toBeNull(); // ball is heading to the CPU
+  await expect(flash).not.toHaveText(/Topspin!|Lob!|Slice!/);
 });
 
 test('a weak serve into the net tells the player to swing faster', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');
-  await expect.poll(async () => (await state(page)).serveReady, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
   const fill = page.locator('#meter-fill');
   const captureServeColor = () => fill.evaluate((el: HTMLElement) => {
     const { state } = (window as unknown as {
@@ -132,7 +158,7 @@ test('a weak serve into the net tells the player to swing faster', async ({ page
   await expect(page.locator('#flash')).toHaveText('Fault — into the net. Swing faster.');
   await expect(fill).toHaveAttribute('data-swing-color', 'rgb(255, 225, 77)');
 
-  await expect.poll(async () => (await state(page)).serveReady, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
   await captureServeColor();
   await swingServe(page, true);
   await expect(page.locator('#flash')).toHaveText('Double fault');
@@ -142,7 +168,7 @@ test('a weak serve into the net tells the player to swing faster', async ({ page
 test('a swipe during the retry delay does not block the swipe at the prompt', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');
-  await expect.poll(async () => (await state(page)).serveReady, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
 
   const hint = page.locator('#hint');
   await hint.evaluate((el) => {

@@ -27,11 +27,11 @@ test('players trade pointer returns and score using the signaling relay', async 
     const guest = await guestBrowser.newPage({ viewport });
     await guest.goto(invite);
     const [hostSwing] = await Promise.all([
-      swingAtNextBall(host, null, 1, true),
+      swingAtNextBall(host),
       guest.locator('#online-pointer').click(),
     ]);
     expect(hostSwing.timing).not.toBeNull();
-    expect((await swingAtNextBall(guest, null, -1, true)).timing).not.toBeNull();
+    expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
     await Promise.all([waitForRally(host), waitForRally(guest)]);
     for (const page of [host, guest]) {
       await expect(page.locator('#online-path')).toHaveText('Relayed connection');
@@ -90,7 +90,7 @@ test('a live direct match keeps its score and resumes on the relay if its data c
     });
     await Promise.all([pathAndScore(host, 'relayed', 0, 1), pathAndScore(guest, 'relayed', 1, 0)]);
 
-    expect((await swingAtNextBall(guest, null, -1, true)).timing).not.toBeNull();
+    expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
     await Promise.all([waitForRally(host, 1), waitForRally(guest, 1)]);
     await Promise.all([pathAndScore(host, 'relayed', 0, 2), pathAndScore(guest, 'relayed', 2, 0)]);
   } finally {

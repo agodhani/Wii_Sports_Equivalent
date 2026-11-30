@@ -30,7 +30,7 @@ it('keeps the final score available after the other player disconnects', () => {
   const { session, events, transport, end } = guestSession();
   const result: Snapshot = {
     seq: 1, at: 0, phase: 'gameover', paused: false, scores: { host: 7, guest: 4 },
-    ball: null, contact: null, rally: 0, winner: 'host',
+    ball: null, contact: null, rally: 0, shotType: null, winner: 'host',
   };
   events.message({ type: 'state', state: result });
   events.status('lost');
@@ -81,6 +81,53 @@ it('publishes the host’s actual match result and keeps it on both peers after 
   }
 });
 
+it.each([
+  ['topspin', 1],
+  ['lob', 0],
+  ['slice', -1],
+] as const)('applies a guest %s on the host and publishes the resulting shot', (shotType, spin) => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  try {
+    const { session: guest, events: guestEvents, transport: guestTransport } = guestSession();
+    vi.mocked(openRoom).mockReturnValue({
+      path: 'relayed',
+      send: (message) => guestEvents.message(JSON.parse(JSON.stringify(message))),
+      close: vi.fn(),
+    });
+    const host = new SinglesSession('ABCDEF0123', 'host', vi.fn());
+    const hostEvents = vi.mocked(openRoom).mock.lastCall![2];
+    guestTransport.send.mockImplementation((message) => hostEvents.message(JSON.parse(JSON.stringify(message))));
+    hostEvents.status('open');
+    guest.tick(now, true, 'right', null, true);
+    host.tick(now, true, 'right', null, true);
+    for (now of [1, 5, 6]) host.tick(now, true, 'right', null, true);
+
+    const incoming = guest.snapshot!.contact!;
+    expect(incoming.receiver).toBe('guest');
+    now = incoming.at;
+    hostEvents.message({
+      type: 'swing', shot: incoming.id, side: incoming.side, offset: 0, speed: 8, direction: 0, shotType: 'unknown',
+    });
+    guest.tick(now, true, 'right', {
+      side: incoming.side, speed: 8, direction: 0, timestamp: guest.localContactAt, shotType,
+    }, true);
+    now += 0.02;
+    const returned = host.tick(now, true, 'right', null, true);
+
+    expect(guestTransport.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'swing', shotType }));
+    expect(returned).toMatchObject({
+      scores: { host: 0, guest: 1 }, rally: 1, shotType,
+      ball: { spin, vel: { z: expect.any(Number) } }, contact: { receiver: 'host' },
+    });
+    expect(returned!.ball!.vel.z).toBeGreaterThan(0);
+    if (shotType === 'lob') expect(returned!.ball!.vel.y).toBeGreaterThan(7);
+    expect(guest.snapshot).toEqual(returned);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('uses the same clock offset for drawing and submitting a shot despite later samples', () => {
   let now = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -90,7 +137,7 @@ it('uses the same clock offset for drawing and submitting a shot despite later s
   };
   const snapshot: Snapshot = {
     seq: 1, at: 4, phase: 'rally', paused: false, scores: { host: 0, guest: 0 },
-    ball: null, contact: shot, rally: 0, winner: null,
+    ball: null, contact: shot, rally: 0, shotType: null, winner: null,
   };
   events.message({ type: 'state', state: snapshot });
   expect(session.localContactAt).toBeCloseTo(1);
@@ -101,7 +148,7 @@ it('uses the same clock offset for drawing and submitting a shot despite later s
   events.message({ type: 'state', state: { ...snapshot, seq: 2, contact: { ...shot, at: 5.5 } } });
   expect(session.localContactAt).toBeCloseTo(1.5);
   expect(session.hostTime(1.5)).toBeCloseTo(5.5);
-  session.tick(1.5, true, 'right', { side: 'forehand', speed: 5, direction: 0, timestamp: 1.5 }, false);
+  session.tick(1.5, true, 'right', { side: 'forehand', speed: 5, direction: 0, timestamp: 1.5, shotType: 'flat' }, false);
   expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'swing', shot: 1, offset: 0 }));
 
   events.message({ type: 'state', state: { ...snapshot, seq: 3, contact: { ...shot, id: 2, receiver: 'host' } } });
