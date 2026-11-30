@@ -11,7 +11,7 @@ const awaitScore = (page: Page, playerScore: number, cpuScore: number) => page.w
   ({ playerScore, cpuScore }) => {
     const s = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
     return s.playerScore === playerScore && s.cpuScore === cpuScore &&
-      document.querySelector('#score')?.textContent === `${playerScore} — ${cpuScore}`;
+      document.querySelector('#score-points')?.textContent === `${playerScore} — ${cpuScore}`;
   },
   { playerScore, cpuScore },
 );

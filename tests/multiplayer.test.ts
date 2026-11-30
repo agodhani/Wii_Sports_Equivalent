@@ -9,6 +9,23 @@ const swing: SwingInput = { type: 'swing', shot: 1, offset: 0, side: 'forehand',
 const hands = { host: 'right', guest: 'right' } as const;
 
 describe('multiplayer singles', () => {
+  it('alternates automatic serves and ends when one player scores seven points', () => {
+    const match = new Singles(0, () => 0.75);
+    match.setPaused(false, 0);
+    for (let n = 0; n < 13; n++) {
+      const start = 1 + n * 5;
+      match.advance(start, hands);
+      expect(match.snapshot(start)).toMatchObject({
+        phase: 'rally', contact: { receiver: n % 2 === 0 ? 'host' : 'guest' },
+      });
+      match.advance(start + 4, hands);
+    }
+    match.advance(100, hands);
+    expect(match.snapshot(100)).toMatchObject({
+      phase: 'gameover', scores: { host: 6, guest: 7 }, winner: 'guest', contact: null,
+    });
+  });
+
   it('uses the same input and timing in both players’ views', () => {
     const near = returnShot(swing, contact)!;
     const far = returnShot(swing, { ...contact, receiver: 'guest' })!;

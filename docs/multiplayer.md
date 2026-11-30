@@ -3,8 +3,8 @@
 Choose **Play Multiplayer**, copy the room's invite link, and send it to one
 friend. Open the link in a second browser and choose camera or mouse/touch on
 each side. Each player sees their own avatar and score first. The host scores
-the match using the same first-to-seven rules as CPU play. No webcam video or
-pose landmarks are sent to the peer or signaling server.
+the match using first-to-seven scoring and automatic alternating serves. No
+webcam video or pose landmarks are sent to the peer or signaling server.
 
 If the connection drops, the match pauses. The open tabs try to reconnect; if
 the peer is still unavailable after eight seconds, the match ends and returns

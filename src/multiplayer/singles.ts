@@ -1,10 +1,9 @@
 import { launchBall, predictAtZ, stepBall, timeToReachZ, type BallState } from '../game/ball';
 import { CONTACT_WINDOW_S, resolveHit } from '../game/hit';
-import { Match, type MatchPhase } from '../game/match';
 import type { Handedness, ShotCommand, Side, SwingEvent, Vec3 } from '../types';
 import type { Role } from './transport';
 
-type Phase = Extract<MatchPhase, 'serving' | 'rally' | 'gameover'>;
+type Phase = 'serving' | 'rally' | 'gameover';
 export interface Contact { id: number; receiver: Role; at: number; side: Side; pos: Vec3 }
 export interface Snapshot {
   seq: number;
@@ -52,9 +51,12 @@ const BASELINE = 11;
 const FRAME_STEP = 1 / 120;
 const LOCAL_DELIVERY_GRACE = 0.25;
 const GUEST_DELIVERY_GRACE = 0.75;
+const WIN_SCORE = 7;
 
 export class Singles {
-  private match = new Match();
+  private phase: Phase = 'serving';
+  private scores: Record<Role, number> = { host: 0, guest: 0 };
+  private winner: Role | null = null;
   private ball: BallState | null = null;
   private contact: Contact | null = null;
   private pending: ShotCommand | null = null;
@@ -70,8 +72,6 @@ export class Singles {
 
   constructor(now: number, private random = Math.random) {
     this.now = now;
-    this.match.start();
-    this.match.calibrated();
     this.serveAt = now + 1;
     this.pausedAt = now;
   }
@@ -89,7 +89,7 @@ export class Singles {
 
   submit(role: Role, input: SwingInput, now: number): void {
     const contact = this.contact;
-    if (this.pausedAt !== null || this.match.phase !== 'rally' || !contact || this.pending ||
+    if (this.pausedAt !== null || this.phase !== 'rally' || !contact || this.pending ||
         role !== contact.receiver) return;
     if (role === 'guest') {
       const swingAt = contact.at + input.offset;
@@ -101,17 +101,17 @@ export class Singles {
   }
 
   advance(now: number, hands: Record<Role, Handedness>): void {
-    if (this.pausedAt !== null || this.match.phase === 'gameover') return;
-    if (this.match.phase === 'serving' && now >= this.serveAt) {
+    if (this.pausedAt !== null || this.phase === 'gameover') return;
+    if (this.phase === 'serving' && now >= this.serveAt) {
       const receiver = other(this.server);
       this.launch({ x: 0, y: 1.2, z: BASELINE * sign(this.server) }, {
         targetX: -2 + 4 * this.random(), targetZ: 8.5 * sign(receiver), flightTime: 1.5,
       }, receiver, now, hands[receiver]);
-      this.match.serveLaunched();
+      this.phase = 'rally';
       this.now = now;
       return;
     }
-    if (this.match.phase === 'rally' && this.ball && this.contact) {
+    if (this.phase === 'rally' && this.ball && this.contact) {
       const receiver = this.contact.receiver;
       while (!this.reachedPlane && this.now < now) {
         const dt = Math.min(now - this.now, FRAME_STEP);
@@ -154,12 +154,15 @@ export class Singles {
   }
 
   private point(winner: Role, now: number): void {
-    this.match.pointTo(winner === 'host' ? 'player' : 'cpu');
+    this.scores[winner]++;
     this.ball = null;
     this.contact = null;
     this.pending = null;
-    if (this.match.phase === 'point') {
-      this.match.nextPoint();
+    if (this.scores[winner] >= WIN_SCORE) {
+      this.phase = 'gameover';
+      this.winner = winner;
+    } else {
+      this.phase = 'serving';
       this.server = other(this.server);
       this.serveAt = now + 1;
       this.rally = 0;
@@ -168,10 +171,10 @@ export class Singles {
 
   snapshot(now: number): Snapshot {
     return {
-      seq: ++this.seq, at: now, phase: this.match.phase as Phase, paused: this.pausedAt !== null,
-      scores: { host: this.match.playerScore, guest: this.match.cpuScore },
+      seq: ++this.seq, at: now, phase: this.phase, paused: this.pausedAt !== null,
+      scores: { ...this.scores },
       ball: this.ball, contact: this.contact, rally: this.rally,
-      winner: this.match.winner && (this.match.winner === 'player' ? 'host' : 'guest'),
+      winner: this.winner,
     };
   }
 }

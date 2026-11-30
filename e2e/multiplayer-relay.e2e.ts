@@ -37,7 +37,7 @@ test('players trade pointer returns and score using the signaling relay', async 
       await expect(page.locator('#online-path')).toHaveText('Relayed connection');
       expect(await state(page)).toMatchObject({ onlinePath: 'relayed', onlineStatus: 'open' });
     }
-    await Promise.all([host, guest].map((page) => expect(page.locator('#score')).toHaveText('1 — 1', {
+    await Promise.all([host, guest].map((page) => expect(page.locator('#score-points')).toHaveText('1 — 1', {
       timeout: 12_000,
     })));
   } finally {
