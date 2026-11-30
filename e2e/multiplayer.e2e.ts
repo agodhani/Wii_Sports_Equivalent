@@ -33,6 +33,7 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     const guestErrors: string[] = [];
     guest.on('pageerror', (err) => guestErrors.push(err.message));
     await guest.goto(invite);
+    await guest.addStyleTag({ content: '#flash { transition: none !important; }' });
     await expect(guest.locator('#online-code')).toHaveText(await host.locator('#online-code').innerText());
     const [hostSwing] = await Promise.all([
       swingAtNextBall(host),
@@ -42,13 +43,10 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     const [guestSwing] = await Promise.all([
       swingAtNextBall(guest, null, -1, 0.55),
       expect(host.locator('#flash')).toHaveText('Opponent: Topspin', { timeout: 12_000 }),
-      guest.waitForFunction(() => {
-        const flash = document.querySelector('#flash');
-        return flash?.textContent === 'Topspin!' && Number(getComputedStyle(flash).opacity) > 0;
-      }, undefined, { timeout: 12_000 }),
     ]);
     expect(guestSwing.contact).toBe(true);
     expect(guestSwing.timing).not.toBeNull();
+    expect(guestSwing.visibleFlash).toBe('Topspin!');
     await Promise.all([awaitRally(host, 2), awaitRally(guest, 2)]);
     await Promise.all([
       awaitScore(host, 0, 1),
