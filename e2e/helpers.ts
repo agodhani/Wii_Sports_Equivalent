@@ -265,6 +265,11 @@ export async function swingServe(page: Page, fault = false, distance = 0.36, upw
   await page.waitForFunction(() => !(window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
 }
 
+export async function serveWhenReady(page: Page, fault = false): Promise<void> {
+  await page.waitForFunction(() => (window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
+  await swingServe(page, fault);
+}
+
 /** Ignore CPU serves and fault intentionally on both attempts at player serves. */
 export async function loseMatch(page: Page, finishIntoNet = false): Promise<void> {
   for (;;) {

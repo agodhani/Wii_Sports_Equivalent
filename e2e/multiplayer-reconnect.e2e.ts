@@ -1,5 +1,5 @@
 import { chromium, type Page, type WebSocketRoute } from '@playwright/test';
-import { GL_ARGS, expect, openGame, state, test, type WtState } from './helpers';
+import { GL_ARGS, expect, openGame, serveWhenReady, state, test, type WtState } from './helpers';
 
 const viewport = { width: 800, height: 500 };
 test.use({ viewport });
@@ -40,6 +40,7 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
     });
     await guest.goto(invite);
     await guest.locator('#online-pointer').click();
+    await serveWhenReady(guest);
     await Promise.all([
       waitForLiveScore(host, { playerScore: 0, cpuScore: 1 }, path),
       waitForLiveScore(guest, { playerScore: 1, cpuScore: 0 }, path),
@@ -61,6 +62,8 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
     ]);
     reconnect.resolve();
     await resumed;
+    await expect(guest.locator('#score-serve')).toHaveText('You serve · Ad court · First serve');
+    await serveWhenReady(guest);
     await host.waitForFunction(
       (total) => {
         const s = (window as unknown as { __wt: { state(): OnlineState } }).__wt.state();

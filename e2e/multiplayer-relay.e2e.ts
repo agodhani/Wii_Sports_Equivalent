@@ -1,5 +1,5 @@
 import { chromium, type Page } from '@playwright/test';
-import { GL_ARGS, expect, openGame, state, swingAtNextBall, test } from './helpers';
+import { GL_ARGS, expect, openGame, serveWhenReady, state, swingAtNextBall, test } from './helpers';
 
 const viewport = { width: 800, height: 500 };
 test.use({ viewport });
@@ -26,10 +26,9 @@ test('players trade pointer returns and score using the signaling relay', async 
   try {
     const guest = await guestBrowser.newPage({ viewport });
     await guest.goto(invite);
-    const [hostSwing] = await Promise.all([
-      swingAtNextBall(host),
-      guest.locator('#online-pointer').click(),
-    ]);
+    await guest.locator('#online-pointer').click();
+    await serveWhenReady(guest);
+    const hostSwing = await swingAtNextBall(host);
     expect(hostSwing.timing).not.toBeNull();
     expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
     await Promise.all([waitForRally(host), waitForRally(guest)]);
@@ -37,9 +36,10 @@ test('players trade pointer returns and score using the signaling relay', async 
       await expect(page.locator('#online-path')).toHaveText('Relayed connection');
       expect(await state(page)).toMatchObject({ onlinePath: 'relayed', onlineStatus: 'open' });
     }
-    await Promise.all([host, guest].map((page) => expect(page.locator('#score-points')).toHaveText('1 — 1', {
-      timeout: 12_000,
-    })));
+    await Promise.all([
+      expect(host.locator('#score-points')).toHaveText('0 — 15', { timeout: 12_000 }),
+      expect(guest.locator('#score-points')).toHaveText('15 — 0', { timeout: 12_000 }),
+    ]);
   } finally {
     await guestBrowser.close();
   }
@@ -67,6 +67,7 @@ test('a live direct match keeps its score and resumes on the relay if its data c
     const guest = await guestBrowser.newPage({ viewport });
     await guest.goto(invite);
     await guest.locator('#online-pointer').click();
+    await serveWhenReady(guest);
     const pathAndScore = (page: Page, path: string, playerScore: number, cpuScore: number) => page.waitForFunction(
       ({ path, playerScore, cpuScore }) => {
         const w = window as unknown as { __wt: { state(): {
@@ -80,18 +81,20 @@ test('a live direct match keeps its score and resumes on the relay if its data c
       { timeout: 20_000 },
     );
     await Promise.all([pathAndScore(host, 'direct', 0, 1), pathAndScore(guest, 'direct', 1, 0)]);
+    await serveWhenReady(guest);
+    expect((await swingAtNextBall(host)).timing).not.toBeNull();
     await host.evaluate(async () => {
       const w = window as unknown as {
-        __wt: { state(): { phase: string } };
+        __wt: { state(): { rally: number } };
         closeTennisChannel(): void;
       };
-      while (w.__wt.state().phase !== 'rally') await new Promise(requestAnimationFrame);
+      while (w.__wt.state().rally !== 1) await new Promise(requestAnimationFrame);
       w.closeTennisChannel();
     });
     await Promise.all([pathAndScore(host, 'relayed', 0, 1), pathAndScore(guest, 'relayed', 1, 0)]);
 
     expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
-    await Promise.all([waitForRally(host, 1), waitForRally(guest, 1)]);
+    await Promise.all([waitForRally(host), waitForRally(guest)]);
     await Promise.all([pathAndScore(host, 'relayed', 0, 2), pathAndScore(guest, 'relayed', 2, 0)]);
   } finally {
     await guestBrowser.close();

@@ -31,6 +31,6 @@ test('camera calibration in a new online room uses the online scoreboard', async
   await expect(page.locator('#overlay-main')).toHaveText('Calibration', { timeout: 45_000 });
   await expect(page.locator('#score')).toBeVisible();
   await expect(page.locator('#score-points')).toHaveText('0 — 0');
-  await expect(page.locator('#score-games')).toBeEmpty();
+  await expect(page.locator('#score-games')).toHaveText('You 0 — 0 Opponent · Games');
   await expect(page.locator('#score-serve')).toBeEmpty();
 });

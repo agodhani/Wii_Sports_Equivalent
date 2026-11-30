@@ -5,6 +5,10 @@ import { openRoom } from '../src/multiplayer/transport';
 
 vi.mock('../src/multiplayer/transport', () => ({ openRoom: vi.fn() }));
 
+const serveSwing = (timestamp: number, direction: number) => ({
+  side: 'forehand', shotType: 'flat', speed: 12, timestamp, direction,
+} as const);
+
 function guestSession() {
   const transport = { path: null, send: vi.fn(), close: vi.fn() };
   const end = vi.fn();
@@ -29,7 +33,9 @@ afterEach(() => {
 it('keeps the final score available after the other player disconnects', () => {
   const { session, events, transport, end } = guestSession();
   const result: Snapshot = {
-    seq: 1, at: 0, phase: 'gameover', paused: false, scores: { host: 7, guest: 4 },
+    seq: 1, at: 0, phase: 'gameover', paused: false, scores: { host: 0, guest: 0 },
+    games: { host: 6, guest: 4 }, server: 'guest', serviceSide: 'deuce',
+    serveAttempt: 1, tiebreak: false, serve: null, fault: null,
     ball: null, contact: null, rally: 0, shotType: null, winner: 'host',
   };
   events.message({ type: 'state', state: result });
@@ -50,22 +56,29 @@ it('publishes the host’s actual match result and keeps it on both peers after 
   };
   const hostEnd = vi.fn();
   vi.mocked(openRoom).mockReturnValue(hostTransport);
-  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
   try {
     const host = new SinglesSession('ABCDEF0123', 'host', hostEnd);
     const hostEvents = vi.mocked(openRoom).mock.lastCall![2];
     hostEvents.status('open');
     hostEvents.message({ type: 'ready', ready: true, hand: 'right' });
     host.tick(0, true, 'right', null, false);
-    for (let n = 0; n < 13; n++) {
-      const serveAt = 1 + n * 5;
-      host.tick(serveAt, true, 'right', null, false);
-      host.tick(serveAt + 4, true, 'right', null, false);
+    while (host.snapshot!.phase !== 'gameover' && now < 200) {
+      const ready = host.tick(++now, true, 'right', null, false)!;
+      const direction = ready.serviceSide === 'deuce' ? -0.5 : 0.5;
+      if (ready.server === 'guest') {
+        hostEvents.message({ type: 'serve', attempt: ready.serve!.id, offset: 0, speed: 12, direction });
+      } else {
+        host.tick(now, true, 'right', serveSwing(now, -direction), false);
+      }
+      host.tick(now += 1.1, true, 'right', null, false);
+      if (ready.server === 'guest') host.tick(now += 3, true, 'right', null, false);
     }
 
     const result = host.snapshot;
     expect(result).toMatchObject({
-      phase: 'gameover', scores: { host: 6, guest: 7 }, winner: 'guest', ball: null, contact: null,
+      phase: 'gameover', games: { host: 0, guest: 6 }, winner: 'guest', ball: null, contact: null,
     });
     expect(hostTransport.send).toHaveBeenLastCalledWith({ type: 'state', state: result });
     expect(guest.snapshot).toEqual(result);
@@ -101,7 +114,10 @@ it.each([
     hostEvents.status('open');
     guest.tick(now, true, 'right', null, true);
     host.tick(now, true, 'right', null, true);
-    for (now of [1, 5, 6]) host.tick(now, true, 'right', null, true);
+    host.tick(now = 1, true, 'right', null, true);
+    guest.tick(now, true, 'right', serveSwing(now, -0.5), true);
+    const serve = host.tick(now = 2.1, true, 'right', null, true)!.contact!;
+    host.tick(now = serve.at + 0.02, true, 'right', serveSwing(serve.at, 0), true);
 
     const incoming = guest.snapshot!.contact!;
     expect(incoming.receiver).toBe('guest');
@@ -117,12 +133,63 @@ it.each([
 
     expect(guestTransport.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'swing', shotType }));
     expect(returned).toMatchObject({
-      scores: { host: 0, guest: 1 }, rally: 1, shotType,
+      scores: { host: 0, guest: 0 }, rally: 2, shotType,
       ball: { spin, vel: { z: expect.any(Number) } }, contact: { receiver: 'host' },
     });
     expect(returned!.ball!.vel.z).toBeGreaterThan(0);
     if (shotType === 'lob') expect(returned!.ball!.vel.y).toBeGreaterThan(7);
     expect(guest.snapshot).toEqual(returned);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('sends the guest serve, refreshes the open attempt on reconnect, and mirrors the fault state', () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  try {
+    const { session: guest, events: guestEvents, transport: guestTransport } = guestSession();
+    vi.mocked(openRoom).mockReturnValue({
+      path: 'relayed', send: (message) => guestEvents.message(message), close: vi.fn(),
+    });
+    const host = new SinglesSession('ABCDEF0123', 'host', vi.fn());
+    const hostEvents = vi.mocked(openRoom).mock.lastCall![2];
+    guestTransport.send.mockImplementation((message) => hostEvents.message(message));
+    hostEvents.status('open');
+    guest.tick(now, true, 'right', null, true);
+    host.tick(now, true, 'right', null, true);
+    const first = host.tick(now = 1, true, 'right', null, true)!;
+    expect(guest.canServe).toBe(true);
+    guest.tick(now, true, 'right', serveSwing(now, 0.5), true);
+    expect(guestTransport.send).toHaveBeenCalledWith({
+      type: 'serve', attempt: first.serve!.id, offset: 0, speed: 12, direction: 0.5,
+    });
+    host.tick(now = 2.1, true, 'right', null, true);
+    const before = host.tick(now = 3, true, 'right', null, true)!;
+    expect(before).toMatchObject({
+      fault: 'fault', serveAttempt: 2, serviceSide: 'deuce', server: 'guest',
+      scores: { host: 0, guest: 0 }, games: { host: 0, guest: 0 },
+    });
+    expect(guest.snapshot).toEqual(before);
+    hostEvents.status('lost');
+    guestEvents.status('lost');
+    expect(guest.canServe).toBe(false);
+    now = 4;
+    hostEvents.status('open');
+    guestEvents.status('open');
+    const resumed = host.tick(now, true, 'right', null, true)!;
+    expect(resumed).toMatchObject({
+      fault: 'fault', serveAttempt: 2, serviceSide: 'deuce', server: 'guest', paused: false,
+    });
+    expect(resumed.serve!.id).not.toBe(before.serve!.id);
+    expect(guest.snapshot).toEqual(resumed);
+    hostEvents.message({ type: 'serve', attempt: before.serve!.id, offset: 0, speed: 12, direction: -0.5 });
+    hostEvents.message({ type: 'serve', attempt: resumed.serve!.id, offset: 0, speed: 12, direction: Infinity });
+    expect(host.tick(now, true, 'right', null, true)!.serve).toEqual(resumed.serve);
+    guest.tick(now, true, 'right', serveSwing(now, -0.5), true);
+    const inPlay = host.tick(now = 5.1, true, 'right', null, true)!;
+    expect(inPlay).toMatchObject({ phase: 'rally', serveAttempt: 2, fault: null, contact: { receiver: 'host' } });
+    expect(guest.snapshot).toEqual(inPlay);
   } finally {
     clock.mockRestore();
   }
@@ -137,6 +204,8 @@ it('uses the same clock offset for drawing and submitting a shot despite later s
   };
   const snapshot: Snapshot = {
     seq: 1, at: 4, phase: 'rally', paused: false, scores: { host: 0, guest: 0 },
+    games: { host: 0, guest: 0 }, server: 'host', serviceSide: 'deuce',
+    serveAttempt: 1, tiebreak: false, serve: null, fault: null,
     ball: null, contact: shot, rally: 0, shotType: null, winner: null,
   };
   events.message({ type: 'state', state: snapshot });

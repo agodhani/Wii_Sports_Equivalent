@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inView, returnShot, Singles, type Contact, type SwingInput } from '../src/multiplayer/singles';
+import { inView, returnShot, Singles, type Contact, type ServeInput, type Snapshot, type SwingInput } from '../src/multiplayer/singles';
 import { StateSync } from '../src/multiplayer/session';
 
 const contact: Contact = {
@@ -10,22 +10,117 @@ const swing: SwingInput = {
 };
 const hands = { host: 'right', guest: 'right' } as const;
 
+function serveInput(state: Snapshot, fault = false): ServeInput {
+  return {
+    type: 'serve', attempt: state.serve!.id, offset: 0, speed: 12,
+    direction: (state.serviceSide === 'deuce' ? -0.5 : 0.5) * (fault ? -1 : 1),
+  };
+}
+
+function openingServe() {
+  const host = new Singles(0);
+  host.setPaused(false, 0);
+  host.advance(1, hands);
+  host.submit('guest', serveInput(host.snapshot(1)), 1);
+  host.advance(2.1, hands);
+  return { host, first: host.snapshot(2.1).contact! };
+}
+
 describe('multiplayer singles', () => {
-  it('alternates automatic serves and ends when one player scores seven points', () => {
-    const match = new Singles(0, () => 0.75);
+  it('keeps the server for a game, rotates after each game, and ends at six games with a two-game margin', () => {
+    const match = new Singles(0);
     match.setPaused(false, 0);
-    for (let n = 0; n < 13; n++) {
-      const start = 1 + n * 5;
-      match.advance(start, hands);
-      expect(match.snapshot(start)).toMatchObject({
-        phase: 'rally', contact: { receiver: n % 2 === 0 ? 'host' : 'guest' },
-      });
-      match.advance(start + 4, hands);
+    let now = 0;
+    for (let game = 0; game < 6; game++) {
+      for (let point = 0; point < 4; point++) {
+        match.advance(++now, hands);
+        const state = match.snapshot(now);
+        expect(state).toMatchObject({
+          server: game % 2 ? 'host' : 'guest',
+          serviceSide: point % 2 ? 'ad' : 'deuce',
+          scores: { host: 0, guest: point },
+        });
+        const attempts = state.server === 'host' ? 2 : 1;
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          match.advance(++now, hands);
+          const open = match.snapshot(now);
+          match.submit(state.server, { ...serveInput(open, state.server === 'host'), offset: now - open.serve!.at }, now);
+          now += 1.1;
+          match.advance(now, hands);
+          now += 3;
+          match.advance(now, hands);
+        }
+      }
     }
-    match.advance(100, hands);
-    expect(match.snapshot(100)).toMatchObject({
-      phase: 'gameover', scores: { host: 6, guest: 7 }, winner: 'guest', contact: null,
+    expect(match.snapshot(now)).toMatchObject({
+      phase: 'gameover', games: { host: 0, guest: 6 }, winner: 'guest', contact: null,
     });
+  });
+
+  it('waits for a current guest serve and scores only the second fault', () => {
+    const match = new Singles(0);
+    match.setPaused(false, 0);
+    match.advance(1, hands);
+    const ready = match.snapshot(1);
+    const input = serveInput(ready, true);
+    match.submit('host', input, 1);
+    match.submit('guest', { ...input, attempt: input.attempt - 1 }, 1);
+    match.submit('guest', { ...input, offset: -0.001 }, 1);
+    match.submit('guest', input, 1.751);
+    match.advance(3, hands);
+    expect(match.snapshot(3)).toMatchObject({ serve: ready.serve, ball: null, serveAttempt: 1 });
+    match.submit('guest', { ...input, offset: 2 }, 3);
+    match.advance(4.1, hands);
+    expect(match.snapshot(4.1)).toMatchObject({
+      fault: 'fault', serveAttempt: 2, scores: { host: 0, guest: 0 }, serviceSide: 'deuce',
+    });
+    match.advance(5, hands);
+    const second = match.snapshot(5);
+    expect(second.serve!.id).not.toBe(input.attempt);
+    match.submit('guest', serveInput(second, true), 5);
+    match.advance(6.1, hands);
+    expect(match.snapshot(6.1)).toMatchObject({
+      fault: 'double-fault', serveAttempt: 1, scores: { host: 1, guest: 0 }, server: 'guest', serviceSide: 'ad',
+    });
+  });
+
+  it('publishes deuce, advantage, and tiebreak state with the correct servers', () => {
+    const match = new Singles(0);
+    const guest = new StateSync();
+    match.setPaused(false, 0);
+    let now = 0;
+    const current = () => {
+      expect(guest.accept(match.snapshot(now))).toBe(true);
+      return guest.snapshot!;
+    };
+    const playPoint = (winner: 'host' | 'guest') => {
+      match.advance(now += 1, hands);
+      const ready = current();
+      const fault = ready.server !== winner;
+      for (let attempt = 0; attempt < (fault ? 2 : 1); attempt++) {
+        const open = current();
+        match.submit(ready.server, { ...serveInput(open, fault), offset: now - open.serve!.at }, now);
+        match.advance(now += 1.1, hands);
+        match.advance(now += 3, hands);
+      }
+    };
+    for (let i = 0; i < 3; i++) {
+      playPoint('guest');
+      playPoint('host');
+    }
+    expect(current()).toMatchObject({ scores: { host: 3, guest: 3 }, serviceSide: 'deuce' });
+    playPoint('guest');
+    expect(current()).toMatchObject({ scores: { host: 3, guest: 4 }, serviceSide: 'ad' });
+    playPoint('guest');
+    for (let game = 1; game < 12; game++) {
+      for (let i = 0; i < 4; i++) playPoint(game % 2 ? 'host' : 'guest');
+    }
+    expect(current()).toMatchObject({ games: { host: 6, guest: 6 }, tiebreak: true });
+    for (const server of ['guest', 'host', 'host', 'guest', 'guest', 'host', 'host']) {
+      expect(current().server).toBe(server);
+      playPoint('guest');
+    }
+    expect(current()).toMatchObject({ phase: 'gameover', games: { host: 6, guest: 7 }, winner: 'guest' });
   });
 
   it('uses the same input and timing in both players’ views', () => {
@@ -41,10 +136,7 @@ describe('multiplayer singles', () => {
   });
 
   it('ignores stale and wrong-player swings, and accepts a current remote return', () => {
-    const host = new Singles(0, () => 0.75);
-    host.setPaused(false, 0);
-    host.advance(1, hands);
-    const first = host.snapshot(1).contact!;
+    const { host, first } = openingServe();
     host.submit('host', { ...swing, shot: first.id, side: first.side }, first.at);
     host.advance(first.at + 0.02, hands);
     const second = host.snapshot(first.at + 0.02).contact!;
@@ -59,10 +151,7 @@ describe('multiplayer singles', () => {
   });
 
   it.each(['slice', 'topspin', 'lob'] as const)('cues the guest at the bounced %s strike-plane crossing', (shotType) => {
-    const host = new Singles(0, () => 0.75);
-    host.setPaused(false, 0);
-    host.advance(1, hands);
-    const serve = host.snapshot(1).contact!;
+    const { host, first: serve } = openingServe();
     host.submit('host', { ...swing, shot: serve.id, side: serve.side, speed: 8, shotType }, serve.at);
     const launchAt = serve.at + 0.02;
     host.advance(launchAt, hands);
@@ -95,19 +184,17 @@ describe('multiplayer singles', () => {
   });
 
   it('freezes the ball during a pause and only applies newer authoritative snapshots', () => {
-    const host = new Singles(0, () => 0.75);
+    const { host, first } = openingServe();
     const guest = new StateSync();
-    host.setPaused(false, 0);
-    host.advance(1, hands);
-    const before = host.snapshot(1);
-    host.setPaused(true, 1);
-    host.advance(4, hands);
-    const paused = host.snapshot(4);
+    const before = host.snapshot(2.1);
+    host.setPaused(true, 2.1);
+    host.advance(5.1, hands);
+    const paused = host.snapshot(5.1);
     expect(paused.ball).toEqual(before.ball);
     expect(paused.paused).toBe(true);
-    host.setPaused(false, 4);
-    const resumed = host.snapshot(4);
-    expect(resumed.contact?.at).toBeCloseTo(before.contact!.at + 3);
+    host.setPaused(false, 5.1);
+    const resumed = host.snapshot(5.1);
+    expect(resumed.contact?.at).toBeCloseTo(first.at + 3);
     host.advance(resumed.contact!.at + 0.5, hands);
     const scored = host.snapshot(resumed.contact!.at + 0.5);
     expect(guest.accept(paused)).toBe(true);
@@ -127,10 +214,7 @@ describe('multiplayer singles', () => {
     { offset: 0.05, delay: 0.799, hit: true },
     { offset: 0.05, delay: 0.801, hit: false },
   ])('bounds guest delivery independently of contact accuracy ($offset, $delay)', ({ offset, delay, hit }) => {
-    const host = new Singles(0, () => 0.75);
-    host.setPaused(false, 0);
-    host.advance(1, hands);
-    const first = host.snapshot(1).contact!;
+    const { host, first } = openingServe();
     host.submit('host', { ...swing, shot: first.id, side: first.side }, first.at);
     host.advance(first.at + 0.02, hands);
     const guest = host.snapshot(first.at + 0.02).contact!;
@@ -149,10 +233,7 @@ describe('multiplayer singles', () => {
   });
 
   it('holds a missed guest shot through the latest valid input delivery, then awards a point', () => {
-    const host = new Singles(0, () => 0.75);
-    host.setPaused(false, 0);
-    host.advance(1, hands);
-    const first = host.snapshot(1).contact!;
+    const { host, first } = openingServe();
     host.submit('host', { ...swing, shot: first.id, side: first.side }, first.at);
     host.advance(first.at + 0.02, hands);
     const guest = host.snapshot(first.at + 0.02).contact!;

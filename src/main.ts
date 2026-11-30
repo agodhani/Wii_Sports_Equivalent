@@ -2,7 +2,7 @@ import { startCamera } from './camera';
 import { PoseTracker } from './tracking/pose';
 import { SwingDetector, TRIGGER_SCORE } from './swing/detector';
 import { PointerSwingDetector, POINTER_TRIGGER, pointerStrengthForSwingSpeed } from './input/pointer';
-import { Match, type Winner } from './game/match';
+import { Match, type ServiceSide, type Winner } from './game/match';
 import { BALL_RADIUS, GRAVITY, RESTITUTION, stepBall, timeToReachZ, launchBall, predictAtZ, type BallState } from './game/ball';
 import { COURT_HALF_W, netClearingServeSpeed, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
 import { resolveHit, CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
@@ -19,7 +19,7 @@ import { Scene } from './render/scene';
 import { Hud } from './render/hud';
 import { Sfx } from './audio/sfx';
 import { SinglesSession } from './multiplayer/session';
-import { inView, other } from './multiplayer/singles';
+import { inView, matchSide, other, type Fault } from './multiplayer/singles';
 import type { Role } from './multiplayer/transport';
 import type {
   CpuDifficulty,
@@ -128,6 +128,7 @@ async function main() {
   let online: SinglesSession | null = null;
   let onlineNotice = '';
   let onlineRally = 0;
+  let onlineFault: Fault | null = null;
   let onlineLobby = true;
   let loadingOnlineCamera = false;
 
@@ -246,7 +247,7 @@ async function main() {
         onlineLobby = true;
         hud.showWaitingOnlineLobby();
       }
-      hud.setHint('Swipe sideways across the screen as the ball reaches you');
+      hud.setHint(null);
     }
   }
 
@@ -261,7 +262,8 @@ async function main() {
     onlineLobby = true;
     onlineNotice = '';
     onlineRally = 0;
-    hud.setOnlineScore(0, 0);
+    onlineFault = null;
+    hud.setOnlineScore(null, role);
     const invite = role === 'host' ? `${location.origin}${location.pathname}?room=${code}` : null;
     hud.showOnlineLobby(code, invite, {
       camera: () => { void startCameraMode(difficulty); },
@@ -319,7 +321,7 @@ async function main() {
     if (notice !== onlineNotice) {
       onlineNotice = notice;
       if (state?.phase === 'gameover') {
-        hud.showOverlay(notice, `${state.scores[room.role]} — ${state.scores[opponent]}`, {
+        hud.showOverlay(notice, `${state.games[room.role]} — ${state.games[opponent]}`, {
           label: 'Back to home', onClick: () => finishOnline(),
         });
       } else if (notice) {
@@ -329,7 +331,13 @@ async function main() {
       }
     }
     if (!state) return;
-    hud.setOnlineScore(state.scores[room.role], state.scores[opponent]);
+    hud.setOnlineScore(state, room.role);
+    hud.setHint(notice ? null : room.canServe ? playerServeHint(state.serviceSide) :
+      state.phase === 'rally' ? SHOT_HINT : null);
+    if (state.fault !== onlineFault) {
+      onlineFault = state.fault;
+      if (onlineFault) hud.flash(onlineFault === 'fault' ? 'Fault' : 'Double fault', 'bad');
+    }
     if (state.rally !== onlineRally) {
       if (state.rally > onlineRally) {
         sfx.hit(0.5);
@@ -348,7 +356,8 @@ async function main() {
     const frozen = state.paused || room.status !== 'open';
     const extra = frozen || !state.contact ? 0 :
       Math.max(0, Math.min(0.1, room.hostTime(now) - state.at, state.contact.at - state.at));
-    const position = ball ? inView(extra > 0 ? stepBall(ball, extra).pos : ball.pos, room.role) : null;
+    const position = ball ? inView(extra > 0 ? stepBall(ball, extra).pos : ball.pos, room.role) :
+      state.serve ? inView(serveContact(matchSide(state.server), state.serviceSide), room.role) : null;
     if (position) scene.setBall(position);
     scene.setBallVisible(!!position);
     scene.setTimingCue(contact && !frozen ? {
@@ -357,10 +366,11 @@ async function main() {
     if (!frozen) {
       const ballOnRight = (contact?.side === 'forehand') ===
         ((inputMode === 'pointer' ? 'right' : handedness) === 'right');
-      const target = contact && position ? position.x + (ballOnRight ? -BALL_SIDE_OFFSET : BALL_SIDE_OFFSET) : 0;
+      const target = state.serve && state.server === room.role ? position!.x :
+        contact && position ? position.x + (ballOnRight ? -BALL_SIDE_OFFSET : BALL_SIDE_OFFSET) : 0;
       playerX += (target - playerX) * (1 - Math.pow(0.92, dt * 60));
       scene.setPlayerX(playerX);
-      scene.setCpuX(position && !contact ? position.x * 0.9 : 0);
+      scene.setCpuX(position && !contact && (!state.serve || state.server === opponent) ? position.x * 0.9 : 0);
     }
   }
 
@@ -449,8 +459,8 @@ async function main() {
       : hintCleared ? null : SHOT_HINT);
   }
 
-  function playerServeHint(): string {
-    const aim = serviceBoxX('player', match.serviceSide) > 0 ? 'right' : 'left';
+  function playerServeHint(side: ServiceSide = match.serviceSide): string {
+    const aim = serviceBoxX('player', side) > 0 ? 'right' : 'left';
     return `${inputMode === 'pointer' ? 'Swipe' : 'Swing'} ${aim} to serve`;
   }
 
@@ -744,7 +754,7 @@ async function main() {
     } else {
       scene.setArmVisible(false);
     }
-    const playerServing = !online && match.phase === 'serving' && match.server === 'player';
+    const playerServing = online ? online.canServe : match.phase === 'serving' && match.server === 'player';
     if (match.phase === 'menu' || match.phase === 'gameover' || online?.snapshot?.phase === 'gameover') {
       hud.hideSwingMeter();
     } else if (inputMode === 'pointer') {
@@ -1081,12 +1091,12 @@ async function main() {
         difficulty,
         playerScore: online?.snapshot?.scores[online.role] ?? match.playerScore,
         cpuScore: online?.snapshot?.scores[other(online.role)] ?? match.cpuScore,
-        playerGames: match.playerGames,
-        cpuGames: match.cpuGames,
-        server: match.server,
-        serveAttempt: match.serveAttempt,
+        playerGames: online?.snapshot?.games[online.role] ?? match.playerGames,
+        cpuGames: online?.snapshot?.games[other(online.role)] ?? match.cpuGames,
+        server: online?.snapshot ? online.snapshot.server === online.role ? 'player' : 'cpu' : match.server,
+        serveAttempt: online?.snapshot?.serveAttempt ?? match.serveAttempt,
         serveAt,
-        serveReady: !online && match.phase === 'serving' && match.server === 'player' &&
+        serveReady: online ? online.canServe : match.phase === 'serving' && match.server === 'player' &&
           !delivery && !paused && !servePromptPending,
         inputMode,
         rally: online?.snapshot?.rally ?? rally,

@@ -1,6 +1,8 @@
 import type { PoseFrame, CpuDifficulty } from '../types';
 import type { Challenge } from '../game/challenge';
-import type { Match } from '../game/match';
+import { pointLabel, type Match } from '../game/match';
+import { other, type Snapshot } from '../multiplayer/singles';
+import type { Role } from '../multiplayer/transport';
 import type { Records } from '../game/records';
 
 export interface MatchReport {
@@ -459,10 +461,15 @@ export class Hud {
       `${server} · ${court} · ${match.serveAttempt === 1 ? 'First' : 'Second'} serve`;
   }
 
-  setOnlineScore(you: number, opponent: number): void {
-    this.score.querySelector('#score-points')!.textContent = `${you} — ${opponent}`;
-    this.score.querySelector('#score-games')!.textContent = '';
-    this.score.querySelector('#score-serve')!.textContent = '';
+  setOnlineScore(state: Snapshot | null, role: Role): void {
+    const opponent = other(role);
+    const finished = state?.phase === 'gameover';
+    this.score.querySelector('#score-points')!.textContent = finished ? 'Set complete' :
+      state ? pointLabel(state.scores[role], state.scores[opponent], state.tiebreak, 'Opponent') : '0 — 0';
+    this.score.querySelector('#score-games')!.textContent =
+      `You ${state?.games[role] ?? 0} — ${state?.games[opponent] ?? 0} Opponent · ${state?.tiebreak ? 'Tiebreak' : 'Games'}`;
+    this.score.querySelector('#score-serve')!.textContent = !state || finished ? '' :
+      `${state.server === role ? 'You serve' : 'Opponent serves'} · ${state.serviceSide === 'deuce' ? 'Deuce' : 'Ad'} court · ${state.serveAttempt === 1 ? 'First' : 'Second'} serve`;
   }
 
   flash(text: string, tone: 'great' | 'good' | 'bad' | 'info' = 'info'): void {

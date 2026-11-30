@@ -1,5 +1,5 @@
 import { chromium, type Page } from '@playwright/test';
-import { GL_ARGS, expect, openGame, state, swingAtNextBall, test, type WtState } from './helpers';
+import { GL_ARGS, expect, openGame, serveWhenReady, state, swingAtNextBall, swingServe, test, type WtState } from './helpers';
 
 const awaitRally = (page: Page, rally: number) => page.waitForFunction(
   (n) => (window as unknown as { __wt?: { state(): { rally: number } } }).__wt?.state().rally === n,
@@ -11,7 +11,7 @@ const awaitScore = (page: Page, playerScore: number, cpuScore: number) => page.w
   ({ playerScore, cpuScore }) => {
     const s = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
     return s.playerScore === playerScore && s.cpuScore === cpuScore &&
-      document.querySelector('#score-points')?.textContent === `${playerScore} — ${cpuScore}`;
+      document.querySelector('#score-points')?.textContent === `${[0, 15, 30, 40][playerScore]} — ${[0, 15, 30, 40][cpuScore]}`;
   },
   { playerScore, cpuScore },
 );
@@ -35,10 +35,11 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     await guest.goto(invite);
     await guest.addStyleTag({ content: '#flash { transition: none !important; }' });
     await expect(guest.locator('#online-code')).toHaveText(await host.locator('#online-code').innerText());
-    const [hostSwing] = await Promise.all([
-      swingAtNextBall(host),
-      guest.locator('#online-pointer').click(),
-    ]);
+    await guest.locator('#online-pointer').click();
+    await expect(guest.locator('#score-serve')).toHaveText('You serve · Deuce court · First serve');
+    await expect(host.locator('#score-serve')).toHaveText('Opponent serves · Deuce court · First serve');
+    await serveWhenReady(guest);
+    const hostSwing = await swingAtNextBall(host);
     expect(hostSwing.timing).not.toBeNull();
     const [guestSwing] = await Promise.all([
       swingAtNextBall(guest, null, -1, 0.55),
@@ -54,6 +55,7 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
       host.screenshot({ path: info.outputPath('multiplayer-host.png') }),
       guest.screenshot({ path: info.outputPath('multiplayer-guest.png') }),
     ]);
+    await expect(guest.locator('#score-serve')).toHaveText('You serve · Ad court · First serve');
 
     await guest.getByRole('button', { name: 'Leave room' }).click();
     await expect(guest.locator('#home')).toBeVisible();
@@ -68,6 +70,7 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
 });
 
 test('both players see mirrored results after a full match and can return home', async ({ page: host }) => {
+  test.setTimeout(180_000);
   await openGame(host);
   await host.getByRole('button', { name: /Play Multiplayer/ }).click();
   await expect(host.locator('#online-status')).toHaveText('Waiting for your opponent to join');
@@ -78,23 +81,30 @@ test('both players see mirrored results after a full match and can return home',
   try {
     const guest = await guestBrowser.newPage({ viewport });
     await guest.goto(invite);
-    const [hostSwing] = await Promise.all([
-      swingAtNextBall(host),
-      guest.locator('#online-pointer').click(),
-    ]);
-    expect(hostSwing.timing).not.toBeNull();
-    await awaitRally(host, 1);
-    await Promise.all([awaitScore(host, 1, 0), awaitScore(guest, 0, 1)]);
-
-    // Neither player returns the remaining alternating serves.
+    await guest.locator('#online-pointer').click();
+    for (let game = 0; game < 6; game++) {
+      for (let point = 0; point < 4; point++) {
+        const server = game % 2 === 0 ? guest : host;
+        await server.waitForFunction(({ game, point, guestServes }) => {
+          const s = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
+          return s.serveReady && s.serveAttempt === 1 &&
+            s.playerGames + s.cpuGames === game && (guestServes ? s.playerScore : s.cpuScore) === point;
+        }, { game, point, guestServes: server === guest });
+        await swingServe(server, server === host);
+        if (server === host) {
+          await expect(host.locator('#score-serve')).toContainText('Second serve');
+          await serveWhenReady(host, true);
+        }
+      }
+    }
     await Promise.all([
-      expect(host.locator('#overlay-main')).toHaveText('You win!', { timeout: 85_000 }),
-      expect(guest.locator('#overlay-main')).toHaveText('Opponent wins', { timeout: 85_000 }),
+      expect(host.locator('#overlay-main')).toHaveText('Opponent wins', { timeout: 12_000 }),
+      expect(guest.locator('#overlay-main')).toHaveText('You win!', { timeout: 12_000 }),
     ]);
-    await expect(host.locator('#overlay-sub')).toHaveText('7 — 5');
-    await expect(guest.locator('#overlay-sub')).toHaveText('5 — 7');
-    expect(await state(host)).toMatchObject({ phase: 'gameover', playerScore: 7, cpuScore: 5 });
-    expect(await state(guest)).toMatchObject({ phase: 'gameover', playerScore: 5, cpuScore: 7 });
+    await expect(host.locator('#overlay-sub')).toHaveText('0 — 6');
+    await expect(guest.locator('#overlay-sub')).toHaveText('6 — 0');
+    expect(await state(host)).toMatchObject({ phase: 'gameover', playerGames: 0, cpuGames: 6 });
+    expect(await state(guest)).toMatchObject({ phase: 'gameover', playerGames: 6, cpuGames: 0 });
 
     await host.locator('#overlay').getByRole('button', { name: 'Back to home' }).click();
     await expect(host.locator('#home')).toBeVisible();
@@ -102,8 +112,8 @@ test('both players see mirrored results after a full match and can return home',
       const s = (window as unknown as { __wt: { state(): { onlineStatus: string } } }).__wt.state();
       return s.onlineStatus === 'lost';
     });
-    await expect(guest.locator('#overlay-main')).toHaveText('Opponent wins');
-    await expect(guest.locator('#overlay-sub')).toHaveText('5 — 7');
+    await expect(guest.locator('#overlay-main')).toHaveText('You win!');
+    await expect(guest.locator('#overlay-sub')).toHaveText('6 — 0');
     await guest.locator('#overlay').getByRole('button', { name: 'Back to home' }).click();
     await expect(guest.locator('#home')).toBeVisible();
   } finally {

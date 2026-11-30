@@ -2,9 +2,15 @@
 
 Choose **Play Multiplayer**, copy the room's invite link, and send it to one
 friend. Open the link in a second browser and choose camera or mouse/touch on
-each side. Each player sees their own avatar and score first. The host scores
-the match using first-to-seven scoring and automatic alternating serves. No
-webcam video or pose landmarks are sent to the peer or signaling server.
+each side. Each player sees their own avatar and score first. Online matches
+use the same one-set tennis rules as solo play: win six games with a lead of
+two, or win the tiebreak at six games all. Points use 0, 15, 30, 40, deuce,
+and advantage. The guest serves first; service changes after each game and
+rotates during the tiebreak. When it is your turn, swing or swipe in the
+direction shown to serve. A first fault gives you a second serve; a double
+fault awards the point to your opponent. The host validates guest serves
+and decides ball flight, faults, and scoring. No webcam video or pose
+landmarks are sent to the peer or signaling server.
 Flat shots, topspin, lobs, and slices use the same gestures as solo play.
 Both players see a label when an opponent or their own return uses a special shot.
 

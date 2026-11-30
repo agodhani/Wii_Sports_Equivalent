@@ -1,5 +1,5 @@
 import type { Handedness, SwingEvent } from '../types';
-import { Singles, swingInput, type Snapshot, type SwingInput } from './singles';
+import { Singles, swingInput, type Serve, type ServeInput, type Snapshot, type SwingInput } from './singles';
 import { openRoom, type ConnectionStatus, type Role, type Transport } from './transport';
 
 const RECONNECT_MS = 8000;
@@ -18,6 +18,11 @@ export function isSwing(v: Record<string, unknown>): v is Record<string, unknown
     finite(v.speed) && v.speed >= 0 && finite(v.direction) && Math.abs(v.direction) <= 1;
 }
 
+function isServe(v: Record<string, unknown>): v is Record<string, unknown> & ServeInput {
+  return v.type === 'serve' && counter(v.attempt) && finite(v.offset) && finite(v.speed) && v.speed >= 0 &&
+    finite(v.direction) && Math.abs(v.direction) <= 1;
+}
+
 export class StateSync {
   snapshot: Snapshot | null = null;
 
@@ -27,6 +32,10 @@ export class StateSync {
         typeof v.paused !== 'boolean' || !counter(v.rally) || (v.shotType !== null && !isShotType(v.shotType)) ||
         !object(v.scores) ||
         !counter(v.scores.host) || !counter(v.scores.guest) || (v.winner !== null && !isRole(v.winner)) ||
+        !object(v.games) || !counter(v.games.host) || !counter(v.games.guest) || !isRole(v.server) ||
+        (v.serviceSide !== 'deuce' && v.serviceSide !== 'ad') || (v.serveAttempt !== 1 && v.serveAttempt !== 2) ||
+        typeof v.tiebreak !== 'boolean' || (v.fault !== null && v.fault !== 'fault' && v.fault !== 'double-fault') ||
+        (v.serve !== null && (!object(v.serve) || !counter(v.serve.id) || !finite(v.serve.at))) ||
         (v.ball !== null && (!object(v.ball) || !vec(v.ball.pos) || !vec(v.ball.vel) ||
           (v.ball.spin !== undefined && v.ball.spin !== 0 && v.ball.spin !== 1 && v.ball.spin !== -1))) ||
         (v.contact !== null && (!object(v.contact) || !counter(v.contact.id) || !isRole(v.contact.receiver) ||
@@ -52,6 +61,8 @@ export class SinglesSession {
   private bestRtt = Infinity;
   private contactId = 0;
   private shotClockOffset = 0;
+  private serveId = 0;
+  private localServeAt = 0;
   localContactAt = 0;
 
   constructor(code: string, public readonly role: Role, private end: (reason: string) => void) {
@@ -106,7 +117,7 @@ export class SinglesSession {
         this.remoteReady = v.ready;
         this.remoteHand = v.hand;
         this.engine.setPaused(!this.ready || !this.remoteReady, now);
-      } else if (isSwing(v)) {
+      } else if ((isSwing(v) || isServe(v)) && this.status === 'open') {
         this.engine.submit('guest', v, now);
       } else if (v.type === 'ping' && finite(v.sent)) {
         this.transport.send({ type: 'pong', sent: v.sent, at: now });
@@ -116,6 +127,7 @@ export class SinglesSession {
         const state = this.sync.snapshot!;
         if (this.bestRtt === Infinity) this.clockOffset = state.at - now;
         this.updateContact(state.contact);
+        this.updateServe(state.serve);
       }
     } else if (v.type === 'pong' && finite(v.sent) && finite(v.at)) {
       const rtt = now - v.sent;
@@ -128,6 +140,16 @@ export class SinglesSession {
 
   get snapshot() { return this.sync.snapshot; }
   get path() { return this.transport.path; }
+  get canServe() {
+    const state = this.snapshot;
+    return this.status === 'open' && !!state?.serve && !state.paused && state.server === this.role;
+  }
+
+  private updateServe(serve: Serve | null): void {
+    if (!serve || serve.id === this.serveId) return;
+    this.serveId = serve.id;
+    this.localServeAt = serve.at - this.clockOffset;
+  }
 
   private updateContact(contact: Snapshot['contact']): void {
     if (!contact) return;
@@ -153,18 +175,30 @@ export class SinglesSession {
 
     const previous = this.snapshot;
     const contact = previous?.contact;
-    if (ready && swing && previous && !previous.paused && contact?.receiver === this.role && this.status === 'open') {
-      const input = swingInput(autoSide ? { ...swing, side: contact.side } : swing, contact, this.localContactAt);
-      if (this.engine) this.engine.submit('host', input, now);
-      else this.transport.send(input);
+    if (ready && swing && previous && !previous.paused && this.status === 'open') {
+      let input: ServeInput | SwingInput | undefined;
+      if (this.canServe && previous.serve && swing.timestamp >= this.localServeAt) {
+        input = {
+          type: 'serve', attempt: previous.serve.id, offset: swing.timestamp - this.localServeAt,
+          speed: swing.speed, direction: swing.direction,
+        };
+      } else if (contact?.receiver === this.role) {
+        input = swingInput(autoSide ? { ...swing, side: contact.side } : swing, contact, this.localContactAt);
+      }
+      if (input) {
+        if (this.engine) this.engine.submit('host', input, now);
+        else this.transport.send(input);
+      }
     }
     if (this.engine) {
       this.engine.advance(now, { host: hand, guest: this.remoteHand });
       const state = this.engine.snapshot(now);
       this.sync.accept(state);
       this.updateContact(state.contact);
+      this.updateServe(state.serve);
       if (now - this.lastSent >= SYNC_INTERVAL || state.phase !== previous?.phase ||
-          state.paused !== previous.paused || state.contact?.id !== previous.contact?.id) {
+          state.paused !== previous.paused || state.contact?.id !== previous.contact?.id ||
+          state.serve?.id !== previous.serve?.id || state.fault !== previous.fault) {
         this.lastSent = now;
         this.transport.send({ type: 'state', state });
       }
