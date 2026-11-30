@@ -258,6 +258,7 @@ async function main() {
     onlineLobby = true;
     onlineNotice = '';
     onlineRally = 0;
+    hud.setOnlineScore(0, 0);
     const invite = role === 'host' ? `${location.origin}${location.pathname}?room=${code}` : null;
     hud.showOnlineLobby(code, invite, {
       camera: () => { void startCameraMode(difficulty); },

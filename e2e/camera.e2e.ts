@@ -19,3 +19,18 @@ test('granted camera reaches calibration with the preview visible', async ({ pag
   expect(await isShown(page, '#preview')).toBe(true);
   expect((await state(page)).inputMode).toBe('camera');
 });
+
+test('camera calibration in a new online room uses the online scoreboard', async ({ page }) => {
+  await openGame(page);
+  await page.locator('#home-multi').click();
+  await expect(page.locator('#online-status')).toHaveText('Waiting for your opponent to join');
+  await page.locator('#online-back').click();
+  await expect(page.locator('#home')).toBeVisible();
+  await page.locator('#home-multi').click();
+  await page.locator('#online-camera').click();
+  await expect(page.locator('#overlay-main')).toHaveText('Calibration', { timeout: 45_000 });
+  await expect(page.locator('#score')).toBeVisible();
+  await expect(page.locator('#score-points')).toHaveText('0 — 0');
+  await expect(page.locator('#score-games')).toBeEmpty();
+  await expect(page.locator('#score-serve')).toBeEmpty();
+});
