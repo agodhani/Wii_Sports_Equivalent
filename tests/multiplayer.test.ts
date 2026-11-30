@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { inView, returnShot, Singles, type Contact, type ServeInput, type Snapshot, type SwingInput } from '../src/multiplayer/singles';
 import { StateSync } from '../src/multiplayer/session';
+import { CONTACT_WINDOW_S } from '../src/game/hit';
+import { serveFlight, serveShot } from '../src/game/serve';
 
 const contact: Contact = {
   id: 1, receiver: 'host', at: 2, side: 'forehand', pos: { x: 1, y: 1, z: 9.8 },
@@ -133,6 +135,47 @@ describe('multiplayer singles', () => {
     expect(far.flightTime).toBe(near.flightTime);
     expect(returnShot({ ...swing, offset: 0.2 }, contact)).toBeNull();
     expect(returnShot({ ...swing, shot: 0 }, contact)).toBeNull();
+  });
+
+  it('publishes a full-power host serve cue early enough for a relayed guest to return it', () => {
+    const host = new Singles(0);
+    const guest = new StateSync();
+    host.setPaused(false, 0);
+    let now = 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      host.advance(++now, hands);
+      host.submit('guest', serveInput(host.snapshot(now), true), now);
+      host.advance(now += 1.1, hands);
+    }
+    const launchedAt = ++now;
+    host.advance(launchedAt, hands);
+    const ready = host.snapshot(launchedAt);
+    expect(ready.server).toBe('host');
+    const input = serveInput(ready);
+    const flight = serveFlight('player', ready.serviceSide,
+      serveShot('player', ready.serviceSide, { ...input, timestamp: launchedAt, side: 'forehand', shotType: 'flat' }));
+    expect(flight.fault).toBe(false);
+    host.submit('host', input, launchedAt);
+    host.advance(launchedAt, hands);
+    const latency = 0.45;
+    const firstPacket = JSON.parse(JSON.stringify(host.snapshot(launchedAt)));
+    const receivedAt = launchedAt + latency;
+    host.advance(receivedAt, hands);
+    expect(guest.accept(firstPacket)).toBe(true);
+    expect(guest.snapshot).toMatchObject({ phase: 'rally', contact: { receiver: 'guest' } });
+    const cue = guest.snapshot!.contact!;
+    const bounceAt = launchedAt + flight.duration;
+    expect(receivedAt).toBeLessThan(cue.at - CONTACT_WINDOW_S);
+    expect(bounceAt + latency).toBeGreaterThan(cue.at + CONTACT_WINDOW_S);
+    host.advance(cue.at, hands);
+    const crossing = host.snapshot(cue.at);
+    expect(crossing.contact).toEqual(cue);
+    expect(crossing.ball!.pos.z).toBeCloseTo(cue.pos.z, 5);
+    const arrival = cue.at + latency;
+    host.advance(arrival, hands);
+    host.submit('guest', { ...swing, shot: cue.id, side: cue.side }, arrival);
+    host.advance(arrival + 0.01, hands);
+    expect(host.snapshot(arrival + 0.01)).toMatchObject({ rally: 1, contact: { receiver: 'host' } });
   });
 
   it('ignores stale and wrong-player swings, and accepts a current remote return', () => {

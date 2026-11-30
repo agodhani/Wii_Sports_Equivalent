@@ -87,7 +87,9 @@ export class Singles {
   private serve: Serve | null = null;
   private serveAt = 0;
   private fault: Fault | null = null;
-  private delivery: (ReturnType<typeof serveFlight> & { at: number; targetX: number }) | null = null;
+  private delivery: (ReturnType<typeof serveFlight> & {
+    at: number; targetX: number; bounce: BallState | null;
+  }) | null = null;
   private pausedAt: number | null = null;
   private now: number;
   private bounced = false;
@@ -128,7 +130,12 @@ export class Singles {
         side: 'forehand', shotType: 'flat', timestamp: swingAt, speed: input.speed,
         direction: sign(role) * input.direction,
       });
-      this.delivery = { ...serveFlight(server, side, shot), at: now, targetX: shot.targetX };
+      const flight = serveFlight(server, side, shot);
+      const bounce = flight.fault ? null : {
+        pos: { ...servePosition(flight.ball, flight.duration), y: BALL_RADIUS },
+        vel: { ...flight.ball.vel, y: -(flight.ball.vel.y + GRAVITY * flight.duration) * RESTITUTION },
+      };
+      this.delivery = { ...flight, at: now, targetX: shot.targetX, bounce };
       this.serve = null;
       this.fault = null;
       return;
@@ -147,27 +154,36 @@ export class Singles {
 
   advance(now: number, hands: Record<Role, Handedness>): void {
     if (this.pausedAt !== null || this.match.phase === 'gameover') return;
+    const delivery = this.delivery;
+    if (delivery) {
+      const bounceAt = delivery.at + delivery.duration;
+      if (delivery.bounce && !this.contact) {
+        const receiver = other(roleOf(this.match.server));
+        this.match.serveIn();
+        this.trackBall(delivery.bounce, receiver, bounceAt, hands[receiver], delivery.targetX, null);
+        this.bounced = true;
+      }
+      if (now < bounceAt) {
+        const elapsed = now - delivery.at;
+        this.ball = {
+          pos: servePosition(delivery.ball, elapsed),
+          vel: { ...delivery.ball.vel, y: delivery.ball.vel.y + GRAVITY * elapsed },
+        };
+        this.now = now;
+        return;
+      }
+      this.delivery = null;
+      if (!delivery.bounce) {
+        this.fault = this.match.serveFault();
+        this.resetPoint(now);
+        this.now = now;
+        return;
+      }
+      this.ball = delivery.bounce;
+      this.now = bounceAt;
+    }
     if (this.match.phase === 'serving') {
-      const delivery = this.delivery;
-      if (delivery) {
-        const elapsed = Math.min(now - delivery.at, delivery.duration);
-        const pos = servePosition(delivery.ball, elapsed);
-        const vel = { ...delivery.ball.vel, y: delivery.ball.vel.y + GRAVITY * elapsed };
-        this.ball = { pos, vel };
-        if (elapsed >= delivery.duration) {
-          this.delivery = null;
-          if (delivery.fault) {
-            this.fault = this.match.serveFault();
-            this.resetPoint(now);
-          } else {
-            const receiver = other(roleOf(this.match.server));
-            this.match.serveIn();
-            this.ball = { pos: { ...pos, y: BALL_RADIUS }, vel: { ...vel, y: -vel.y * RESTITUTION } };
-            this.trackBall(receiver, now, hands[receiver], delivery.targetX, null);
-            this.bounced = true;
-          }
-        }
-      } else if (!this.serve && now >= this.serveAt) {
+      if (!this.serve && now >= this.serveAt) {
         this.serve = { id: ++this.serveId, at: now };
       }
       this.now = now;
@@ -205,11 +221,10 @@ export class Singles {
 
   private launch(from: Vec3, shot: ShotCommand, receiver: Role, now: number, hand: Handedness): void {
     this.ball = launchBall(from, shot);
-    this.trackBall(receiver, now, hand, shot.targetX, shot.shotType ?? null);
+    this.trackBall(this.ball, receiver, now, hand, shot.targetX, shot.shotType ?? null);
   }
 
-  private trackBall(receiver: Role, now: number, hand: Handedness, targetX: number, shotType: ShotType | null): void {
-    const ball = this.ball!;
+  private trackBall(ball: BallState, receiver: Role, now: number, hand: Handedness, targetX: number, shotType: ShotType | null): void {
     const plane = PLANE * sign(receiver);
     const predicted = predictAtZ(ball, plane, FRAME_STEP);
     const at = now + (predicted?.t ?? 0);
