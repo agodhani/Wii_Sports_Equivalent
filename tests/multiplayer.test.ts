@@ -58,6 +58,42 @@ describe('multiplayer singles', () => {
     expect(host.snapshot(second.at + 0.06).rally).toBe(2);
   });
 
+  it.each(['slice', 'topspin', 'lob'] as const)('cues the guest at the bounced %s strike-plane crossing', (shotType) => {
+    const host = new Singles(0, () => 0.75);
+    host.setPaused(false, 0);
+    host.advance(1, hands);
+    const serve = host.snapshot(1).contact!;
+    host.submit('host', { ...swing, shot: serve.id, side: serve.side, speed: 8, shotType }, serve.at);
+    const launchAt = serve.at + 0.02;
+    host.advance(launchAt, hands);
+    const launch = host.snapshot(launchAt);
+    expect(launch).toMatchObject({ rally: 1, shotType, contact: { receiver: 'guest' } });
+    const cue = launch.contact!;
+
+    let previousBall = launch.ball!;
+    let bounced = false;
+    let crossedAt: number | null = null;
+    const frame = 1 / 120;
+    for (let i = 1; i <= 600; i++) {
+      const now = launchAt + i * frame;
+      host.advance(now, hands);
+      const ball = host.snapshot(now).ball!;
+      bounced ||= previousBall.vel.y < 0 && ball.vel.y > 0;
+      if (ball.pos.z <= -9.8) {
+        crossedAt = now;
+        break;
+      }
+      previousBall = ball;
+    }
+
+    expect(bounced).toBe(true);
+    expect(crossedAt).not.toBeNull();
+    expect(Math.abs(crossedAt! - cue.at)).toBeLessThanOrEqual(frame + 1e-9);
+    host.submit('guest', { ...swing, shot: cue.id, side: cue.side, offset: crossedAt! - cue.at }, crossedAt!);
+    host.advance(crossedAt! + frame, hands);
+    expect(host.snapshot(crossedAt! + frame)).toMatchObject({ rally: 2, contact: { receiver: 'host' } });
+  });
+
   it('freezes the ball during a pause and only applies newer authoritative snapshots', () => {
     const host = new Singles(0, () => 0.75);
     const guest = new StateSync();
