@@ -41,6 +41,46 @@ it('keeps the final score available after the other player disconnects', () => {
   expect(session.snapshot).toEqual(result);
 });
 
+it('publishes the host’s actual match result and keeps it on both peers after disconnect', () => {
+  const { session: guest, events: guestEvents, end: guestEnd } = guestSession();
+  const hostTransport = {
+    path: null,
+    send: vi.fn((message: unknown) => guestEvents.message(message)),
+    close: vi.fn(),
+  };
+  const hostEnd = vi.fn();
+  vi.mocked(openRoom).mockReturnValue(hostTransport);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    const host = new SinglesSession('ABCDEF0123', 'host', hostEnd);
+    const hostEvents = vi.mocked(openRoom).mock.lastCall![2];
+    hostEvents.status('open');
+    hostEvents.message({ type: 'ready', ready: true, hand: 'right' });
+    host.tick(0, true, 'right', null, false);
+    for (let n = 0; n < 13; n++) {
+      const serveAt = 1 + n * 5;
+      host.tick(serveAt, true, 'right', null, false);
+      host.tick(serveAt + 4, true, 'right', null, false);
+    }
+
+    const result = host.snapshot;
+    expect(result).toMatchObject({
+      phase: 'gameover', scores: { host: 6, guest: 7 }, winner: 'guest', ball: null, contact: null,
+    });
+    expect(hostTransport.send).toHaveBeenLastCalledWith({ type: 'state', state: result });
+    expect(guest.snapshot).toEqual(result);
+    hostEvents.status('lost');
+    guestEvents.status('lost');
+    vi.advanceTimersByTime(25_000);
+    expect(hostEnd).not.toHaveBeenCalled();
+    expect(guestEnd).not.toHaveBeenCalled();
+    expect(host.snapshot).toEqual(result);
+    expect(guest.snapshot).toEqual(result);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('uses the same clock offset for drawing and submitting a shot despite later samples', () => {
   let now = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);

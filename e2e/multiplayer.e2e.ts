@@ -60,3 +60,47 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     await guestBrowser.close();
   }
 });
+
+test('both players see mirrored results after a full match and can return home', async ({ page: host }) => {
+  await openGame(host);
+  await host.getByRole('button', { name: /Play Multiplayer/ }).click();
+  await expect(host.locator('#online-status')).toHaveText('Waiting for your opponent to join');
+  const invite = await host.locator('#online-invite').inputValue();
+  await host.locator('#online-pointer').click();
+
+  const guestBrowser = await chromium.launch({ args: GL_ARGS });
+  try {
+    const guest = await guestBrowser.newPage({ viewport });
+    await guest.goto(invite);
+    const [hostSwing] = await Promise.all([
+      swingAtNextBall(host, null, 1, true),
+      guest.locator('#online-pointer').click(),
+    ]);
+    expect(hostSwing.timing).not.toBeNull();
+    await awaitRally(host, 1);
+    await Promise.all([awaitScore(host, 1, 0), awaitScore(guest, 0, 1)]);
+
+    // Neither player returns the remaining alternating serves.
+    await Promise.all([
+      expect(host.locator('#overlay-main')).toHaveText('You win!', { timeout: 85_000 }),
+      expect(guest.locator('#overlay-main')).toHaveText('Opponent wins', { timeout: 85_000 }),
+    ]);
+    await expect(host.locator('#overlay-sub')).toHaveText('7 — 5');
+    await expect(guest.locator('#overlay-sub')).toHaveText('5 — 7');
+    expect(await state(host)).toMatchObject({ phase: 'gameover', playerScore: 7, cpuScore: 5 });
+    expect(await state(guest)).toMatchObject({ phase: 'gameover', playerScore: 5, cpuScore: 7 });
+
+    await host.locator('#overlay').getByRole('button', { name: 'Back to home' }).click();
+    await expect(host.locator('#home')).toBeVisible();
+    await guest.waitForFunction(() => {
+      const s = (window as unknown as { __wt: { state(): { onlineStatus: string } } }).__wt.state();
+      return s.onlineStatus === 'lost';
+    });
+    await expect(guest.locator('#overlay-main')).toHaveText('Opponent wins');
+    await expect(guest.locator('#overlay-sub')).toHaveText('5 — 7');
+    await guest.locator('#overlay').getByRole('button', { name: 'Back to home' }).click();
+    await expect(guest.locator('#home')).toBeVisible();
+  } finally {
+    await guestBrowser.close();
+  }
+});
