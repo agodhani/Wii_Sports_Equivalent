@@ -7,7 +7,6 @@ export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
-  private _muted = false;
 
   constructor(private volume = 0.6) {}
 
@@ -19,7 +18,7 @@ export class Sfx {
         if (!Ctor) return;
         this.ctx = new Ctor() as AudioContext;
         this.master = this.ctx.createGain();
-        this.master.gain.value = this._muted ? 0 : this.volume;
+        this.master.gain.value = this.volume;
         this.master.connect(this.ctx.destination);
         // 1s of white noise, shared by every noise-based sound.
         const len = this.ctx.sampleRate;
@@ -33,13 +32,6 @@ export class Sfx {
       this.master = null;
     }
   }
-
-  get muted(): boolean { return this._muted; }
-  set muted(m: boolean) {
-    this._muted = m;
-    try { if (this.master && this.ctx) this.master.gain.setValueAtTime(m ? 0 : this.volume, this.ctx.currentTime); } catch { /* ignore */ }
-  }
-  toggleMute(): boolean { this.muted = !this._muted; return this._muted; }
 
   /** Racket contact. power in 0..1 → louder, brighter, slightly higher. */
   hit(power: number): void {
@@ -81,7 +73,7 @@ export class Sfx {
 
   private play(fn: (ctx: AudioContext, t: number) => void): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || ctx.state !== 'running' || this._muted) return;
+    if (!ctx || !this.master || ctx.state !== 'running') return;
     try { fn(ctx, ctx.currentTime); } catch { /* never let audio break the game */ }
   }
 

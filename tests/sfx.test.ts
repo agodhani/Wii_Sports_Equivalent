@@ -19,12 +19,4 @@ describe('Sfx', () => {
     expect(() => sfx.unlock()).not.toThrow();
     expect(() => sfx.hit(1)).not.toThrow();
   });
-
-  it('muted toggles', () => {
-    const sfx = new Sfx();
-    expect(sfx.muted).toBe(false);
-    expect(sfx.toggleMute()).toBe(true);
-    sfx.muted = false;
-    expect(sfx.muted).toBe(false);
-  });
 });

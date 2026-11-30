@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createRacketHead } from './racket';
 
-export interface AvatarOpts {
+interface AvatarOpts {
   shirt: number;
   skin: number;
   hair: number;
