@@ -126,10 +126,26 @@ test('player swings to serve, gets two attempts, and changes court after a doubl
   await expect(serve).toHaveText('You serve · Ad court · First serve');
   await expect(page.locator('#hint')).toHaveText('Swipe right to serve');
 
+  await flash.evaluate((el: HTMLElement) => {
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const text = node.textContent ?? '';
+          if (/Topspin!|Lob!|Slice!/.test(text)) {
+            el.dataset.serveShotLabel = text;
+            observer.disconnect();
+            return;
+          }
+        }
+      }
+    });
+    observer.observe(el, { childList: true });
+  });
   await swingServe(page, false, undefined, 0.55);
   await waitForPhase(page, 'rally');
   expect((await state(page)).idealContactTime).toBeNull(); // ball is heading to the CPU
-  await expect(flash).not.toHaveText(/Topspin!|Lob!|Slice!/);
+  await expect.poll(async () => (await state(page)).idealContactTime, { timeout: 10_000 }).not.toBeNull();
+  expect(await flash.getAttribute('data-serve-shot-label')).toBeNull();
 });
 
 test('a weak serve into the net tells the player to swing faster', async ({ page }) => {
