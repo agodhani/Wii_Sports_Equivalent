@@ -1,8 +1,9 @@
 import { test as base, expect, type Page } from '@playwright/test';
 
 export const BASE = 'http://localhost:5299';
-export const GL_ARGS = ['--use-gl=angle', '--enable-unsafe-swiftshader'];
+export const GL_ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 export const RECORDS_KEY = 'webcam-tennis:records:v1';
+export const WEAK_SERVE_DISTANCE = 0.107;
 
 export interface WtState {
   phase: string;
@@ -11,6 +12,11 @@ export interface WtState {
   difficulty: string;
   playerScore: number;
   cpuScore: number;
+  playerGames: number;
+  cpuGames: number;
+  server: 'player' | 'cpu';
+  serveAttempt: 1 | 2;
+  serveReady: boolean;
   inputMode: string | null;
   rally: number;
   demoZ: number | null;
@@ -235,9 +241,43 @@ export async function swingAtNextBall(
 export const hudFps = (page: Page): Promise<string | null> =>
   page.$eval('#fps', (e) => e.textContent).catch(() => null);
 
-/** Stop interacting entirely and wait for the CPU to win on unanswered serves. */
-export async function loseMatch(page: Page, timeout = 90_000): Promise<void> {
-  await waitForPhase(page, 'gameover', timeout);
+/** Flick through the real pointer input; aim into the box unless testing a fault. */
+export async function swingServe(page: Page, fault = false, distance = 0.36, upwardSlope = 0): Promise<void> {
+  const s = await state(page);
+  const target = (s.playerScore + s.cpuScore) % 2 === 0 ? -1 : 1;
+  await page.evaluate(({ dir, distance, upwardSlope }) => {
+    const t0 = performance.now();
+    let lastDispatch = -Infinity;
+    for (;;) {
+      const now = performance.now();
+      const k = Math.min(1, (now - t0) / 80);
+      if (now - lastDispatch >= 8 || k >= 1) {
+        const x = 0.5 + dir * distance * (k - 0.5);
+        const y = innerHeight / 2 + upwardSlope * distance * innerWidth * (0.5 - k);
+        window.dispatchEvent(
+          new PointerEvent('pointermove', { clientX: x * innerWidth, clientY: y }),
+        );
+        lastDispatch = now;
+      }
+      if (k >= 1) break;
+    }
+  }, { dir: fault ? -target : target, distance, upwardSlope });
+  await page.waitForFunction(() => !(window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
+}
+
+/** Ignore CPU serves and fault intentionally on both attempts at player serves. */
+export async function loseMatch(page: Page, finishIntoNet = false): Promise<void> {
+  for (;;) {
+    await page.waitForFunction(() => {
+      const { phase, serveReady } = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
+      return phase === 'gameover' || serveReady;
+    }, undefined, { timeout: 30_000, polling: 100 });
+    const s = await state(page);
+    if (s.phase === 'gameover') return;
+    const matchPoint = s.cpuGames === 5 && s.playerGames < 5 && s.cpuScore >= 3 && s.cpuScore > s.playerScore;
+    if (finishIntoNet && matchPoint && s.serveAttempt === 2) await swingServe(page, false, WEAK_SERVE_DISTANCE);
+    else await swingServe(page, true);
+  }
 }
 
 export const isShown = (page: Page, sel: string): Promise<boolean> =>

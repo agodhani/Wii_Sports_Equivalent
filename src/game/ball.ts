@@ -2,7 +2,7 @@ import type { Vec3, ShotCommand } from '../types';
 
 export const BALL_RADIUS = 0.11;
 export const GRAVITY = -9.8;
-const RESTITUTION = 0.75;
+export const RESTITUTION = 0.75;
 const SPIN_ACCELERATION = 2.8;
 const TOPSPIN_BOUNCE = { restitution: 0.80, pace: 1.10 };
 const BACKSPIN_BOUNCE = { restitution: 0.50, pace: 0.80 };
