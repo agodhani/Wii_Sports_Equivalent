@@ -30,7 +30,7 @@ const MIN_RISE = 0.012;             // viewport widths
 const MAX_LOB_SLOPE = 2.5;
 const MAX_DOWN_SERVE_SLOPE = 2;
 const DOWN_SERVE_SPEED_ALLOWANCE = 1;
-const SERVE_REVERSAL_S = 0.05;
+const SOFT_SERVE_BUFFER_S = 0.08;
 const BRUSH_GRACE_S = 0.025;
 const RESET_SPEED = 0.4;
 const COOLDOWN_S = 0.25;
@@ -45,7 +45,7 @@ export class PointerSwingDetector {
   private state: 'idle' | 'cooldown' = 'idle';
   private history: PointerSample[] = [];
   private triggeredAt = 0;
-  private softServe: { swing: SwingEvent; speed: number; pivot: PointerSample } | null = null;
+  private softServe: { swing: SwingEvent; speed: number; deadline: number } | null = null;
   private flatReturn: { swing: SwingEvent; origin: PointerSample } | null = null;
 
   /** Live horizontal pointer speed, viewport-widths/sec — for the swing meter. */
@@ -91,14 +91,17 @@ export class PointerSwingDetector {
 
     const oldest = sparseStart ?? this.history[0];
     const span = s.t - oldest.t;
-    if (span + 1e-9 < MIN_WINDOW_S) return null;
+    if (span + 1e-9 < MIN_WINDOW_S) return this.softServe ? this.flush(s.t, serving) : null;
 
     const vx = (s.x - oldest.x) / span;
     const vy = (s.y - oldest.y) / span;
     const horizontal = Math.abs(vx);
     this.strength = horizontal;
 
-    if (this.softServe) return this.checkServeReversal(s);
+    if (this.softServe) {
+      if (s.t <= this.softServe.deadline) this.measureServeSegments(s);
+      return this.flush(s.t, serving);
+    }
 
     if (this.flatReturn) {
       const { swing, origin } = this.flatReturn;
@@ -122,11 +125,9 @@ export class PointerSwingDetector {
     const swing = this.recognize(s.t, span, vx, vy, serving);
     if (!swing) return null;
     if (serving && horizontal < POINTER_POWER_BASE) {
-      const direction = Math.sign(swing.direction);
-      const pivot = this.history.reduceRight((turn, sample) =>
-        direction * (sample.x - turn.x) > 0 ? sample : turn, s);
-      this.softServe = { swing, speed: horizontal, pivot };
-      return this.checkServeReversal(s);
+      this.softServe = { swing, speed: horizontal, deadline: s.t + SOFT_SERVE_BUFFER_S };
+      for (const end of this.history) this.measureServeSegments(end);
+      return null;
     }
     if (!serving && swing.shotType === 'flat' && span < WINDOW_S) {
       this.flatReturn = { swing, origin: oldest };
@@ -138,34 +139,28 @@ export class PointerSwingDetector {
   flush(now: number, serving: boolean, contactEnded = false): SwingEvent | null {
     if (serving) this.flatReturn = null;
     if (!serving) this.softServe = null;
-    const pending = this.softServe ?? this.flatReturn;
-    const grace = serving ? SERVE_REVERSAL_S : BRUSH_GRACE_S;
-    return pending && (contactEnded || now >= pending.swing.timestamp + grace)
-      ? this.commit(pending.swing) : null;
+    if (this.softServe && (contactEnded || now >= this.softServe.deadline)) {
+      return this.commit(this.softServe.swing);
+    }
+    const flat = this.flatReturn?.swing;
+    return flat && (contactEnded || now >= flat.timestamp + BRUSH_GRACE_S) ? this.commit(flat) : null;
   }
 
   get pendingReturnAt(): number | undefined {
     return this.flatReturn?.swing.timestamp;
   }
 
-  private checkServeReversal(s: PointerSample): SwingEvent | null {
+  private measureServeSegments(end: PointerSample): void {
     const pending = this.softServe!;
-    const { pivot, swing, speed } = pending;
-    if (s.t <= swing.timestamp + SERVE_REVERSAL_S) {
-      if ((s.x - pivot.x) * Math.sign(swing.direction) >= 0) {
-        pending.pivot = s;
-      } else {
-        const elapsed = s.t - pivot.t;
-        if (elapsed + 1e-9 >= MIN_WINDOW_S) {
-          const reverseX = (s.x - pivot.x) / elapsed;
-          if (Math.abs(reverseX) > speed) {
-            const reversed = this.recognize(s.t, elapsed, reverseX, (s.y - pivot.y) / elapsed, true);
-            if (reversed) return this.commit(reversed);
-          }
-        }
-      }
+    for (const start of this.history) {
+      const span = end.t - start.t;
+      if (span + 1e-9 < MIN_WINDOW_S || span > WINDOW_S + 1e-9) continue;
+      const vx = (end.x - start.x) / span;
+      const speed = Math.abs(vx);
+      if (speed <= pending.speed + 1e-9) continue;
+      const swing = this.recognize(end.t, span, vx, (end.y - start.y) / span, true);
+      if (swing) Object.assign(pending, { swing, speed });
     }
-    return this.flush(s.t, true);
   }
 
   private commit(swing: SwingEvent): SwingEvent {

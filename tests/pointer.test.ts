@@ -54,7 +54,7 @@ describe('PointerSwingDetector', () => {
     const swipe = (speed: number, dy = 0) => {
       const d = new PointerSwingDetector();
       d.update({ t: 0, x: 0, y: 0 }, serving);
-      return d.update({ t: 0.04, x: speed * 0.04, y: dy }, serving) ?? d.flush(0.1, serving);
+      return d.update({ t: 0.04, x: speed * 0.04, y: dy }, serving) ?? d.flush(0.13, serving);
     };
     expect(swipe(threshold - 0.001)).toBeNull();
     expect(swipe(threshold)).toMatchObject({ direction: expect.any(Number) });
@@ -66,7 +66,8 @@ describe('PointerSwingDetector', () => {
     detector.update({ t: 0, x: 0.5, y: 0 }, true);
     expect(detector.update({ t: 0.04, x: 0.528, y: 0 }, true)).toBeNull();
     expect(detector.flush(0.065, true)).toBeNull();
-    const swing = detector.update({ t: 0.08, x: 0.395, y: 0 }, true)!;
+    expect(detector.update({ t: 0.08, x: 0.395, y: 0 }, true)).toBeNull();
+    const swing = detector.flush(0.12, true)!;
     expect(swing.direction).toBeLessThan(0);
     expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
     expect(detector.flush(0.15, true)).toBeNull();
@@ -76,11 +77,11 @@ describe('PointerSwingDetector', () => {
     const detector = new PointerSwingDetector();
     detector.update({ t: 0, x: 0.5, y: 0 }, true);
     expect(detector.update({ t: 0.04, x: 0.528, y: 0 }, true)).toBeNull();
-    const swing = detector.flush(0.1, true)!;
+    const swing = detector.flush(0.12, true)!;
     expect(swing.timestamp).toBe(0.04);
     expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)))
       .toMatchObject({ fault: true, hitNet: false });
-    expect(detector.flush(0.11, true)).toBeNull();
+    expect(detector.flush(0.13, true)).toBeNull();
   });
 
   it('measures a quick serve reversal from the turn even if the wind-up qualifies afterward', () => {
@@ -88,9 +89,20 @@ describe('PointerSwingDetector', () => {
     detector.beginContact({ t: 0, x: 0.5, y: 0 });
     expect(detector.update({ t: 0.025, x: 0.535, y: 0 }, true)).toBeNull();
     expect(detector.update({ t: 0.034, x: 0.53, y: 0 }, true)).toBeNull();
-    const swing = detector.update({ t: 0.055, x: 0.45, y: 0 }, true) ??
-      detector.flush(0.056, true, true);
+    expect(detector.update({ t: 0.055, x: 0.45, y: 0 }, true)).toBeNull();
+    const swing = detector.flush(0.056, true, true);
     expect(swing?.direction).toBeLessThan(0);
+    expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
+  });
+
+  it('uses a fast finishing segment even when the average from the turn is slower than the wind-up', () => {
+    const detector = new PointerSwingDetector();
+    detector.beginContact({ t: 0, x: 0.5, y: 0 });
+    for (const [t, x] of [[0.025, 0.535], [0.034, 0.53], [0.053, 0.529], [0.083, 0.491]]) {
+      expect(detector.update({ t, x, y: 0 }, true)).toBeNull();
+    }
+    const swing = detector.flush(0.0835, true, true);
+    expect(swing).toMatchObject({ direction: expect.closeTo(-0.038 / 0.03 / 4, 8), timestamp: 0.083 });
     expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
   });
 
