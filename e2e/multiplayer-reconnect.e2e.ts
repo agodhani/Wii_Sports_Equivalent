@@ -1,15 +1,26 @@
 import { chromium, type Page, type WebSocketRoute } from '@playwright/test';
-import { GL_ARGS, expect, openGame, serveWhenReady, state, test, type WtState } from './helpers';
+import { BASE, GL_ARGS, expect, openGame, serveWhenReady, state, test, type WtState } from './helpers';
 
 const viewport = { width: 800, height: 500 };
-const args = [...GL_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns'];
+const args = [...GL_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection'];
 test.use({ viewport, launchOptions: { args } });
 
 async function useLocalIce(page: Page) {
+  // Chromium requires media permission to enumerate all host interfaces, including loopback.
+  await page.context().grantPermissions(['microphone'], { origin: BASE });
   await page.addInitScript(() => {
     window.RTCPeerConnection = class extends RTCPeerConnection {
       constructor(config?: RTCConfiguration) {
         super({ ...config, iceServers: [] });
+        this.addEventListener('icecandidate', (event) => {
+          if (event.candidate && event.candidate.address !== '127.0.0.1') event.stopImmediatePropagation();
+        });
+      }
+
+      override setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void> {
+        const sdp = description.sdp?.split('\r\n')
+          .filter((line) => !line.startsWith('a=candidate:') || line.split(' ')[4] === '127.0.0.1').join('\r\n');
+        return super.setRemoteDescription({ ...description, sdp });
       }
     };
   });
@@ -52,6 +63,10 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
     });
     await guest.goto(invite);
     await guest.locator('#online-pointer').click();
+    await Promise.all([
+      waitForLiveScore(host, { playerScore: 0, cpuScore: 0 }, path),
+      waitForLiveScore(guest, { playerScore: 0, cpuScore: 0 }, path),
+    ]);
     await serveWhenReady(guest);
     await Promise.all([
       waitForLiveScore(host, { playerScore: 0, cpuScore: 1 }, path),
