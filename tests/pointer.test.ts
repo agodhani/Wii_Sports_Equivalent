@@ -83,6 +83,17 @@ describe('PointerSwingDetector', () => {
     expect(detector.flush(0.11, true)).toBeNull();
   });
 
+  it('measures a quick serve reversal from the turn even if the wind-up qualifies afterward', () => {
+    const detector = new PointerSwingDetector();
+    detector.beginContact({ t: 0, x: 0.5, y: 0 });
+    expect(detector.update({ t: 0.025, x: 0.535, y: 0 }, true)).toBeNull();
+    expect(detector.update({ t: 0.034, x: 0.53, y: 0 }, true)).toBeNull();
+    const swing = detector.update({ t: 0.055, x: 0.45, y: 0 }, true) ??
+      detector.flush(0.056, true, true);
+    expect(swing?.direction).toBeLessThan(0);
+    expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
+  });
+
   it('fires once on a brisk rightward flick, direction > 0', () => {
     const d = new PointerSwingDetector();
     // 0.3 widths in 0.1s = 3 viewport-widths/sec

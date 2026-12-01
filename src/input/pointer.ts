@@ -98,26 +98,7 @@ export class PointerSwingDetector {
     const horizontal = Math.abs(vx);
     this.strength = horizontal;
 
-    if (this.softServe) {
-      if (s.t > this.softServe.swing.timestamp + SERVE_REVERSAL_S) {
-        return this.flush(s.t, serving);
-      }
-      const { pivot, swing, speed } = this.softServe;
-      const direction = Math.sign(swing.direction);
-      if ((s.x - pivot.x) * direction >= 0) {
-        this.softServe.pivot = s;
-      } else {
-        const elapsed = s.t - pivot.t;
-        if (elapsed + 1e-9 >= MIN_WINDOW_S) {
-          const reverseX = (s.x - pivot.x) / elapsed;
-          if (Math.abs(reverseX) > speed) {
-            const reversed = this.recognize(s.t, elapsed, reverseX, (s.y - pivot.y) / elapsed, true);
-            if (reversed) return this.commit(reversed);
-          }
-        }
-      }
-      return this.flush(s.t, serving);
-    }
+    if (this.softServe) return this.checkServeReversal(s);
 
     if (this.flatReturn) {
       const { swing, origin } = this.flatReturn;
@@ -141,8 +122,11 @@ export class PointerSwingDetector {
     const swing = this.recognize(s.t, span, vx, vy, serving);
     if (!swing) return null;
     if (serving && horizontal < POINTER_POWER_BASE) {
-      this.softServe = { swing, speed: horizontal, pivot: s };
-      return null;
+      const direction = Math.sign(swing.direction);
+      const pivot = this.history.reduceRight((turn, sample) =>
+        direction * (sample.x - turn.x) > 0 ? sample : turn, s);
+      this.softServe = { swing, speed: horizontal, pivot };
+      return this.checkServeReversal(s);
     }
     if (!serving && swing.shotType === 'flat' && span < WINDOW_S) {
       this.flatReturn = { swing, origin: oldest };
@@ -162,6 +146,26 @@ export class PointerSwingDetector {
 
   get pendingReturnAt(): number | undefined {
     return this.flatReturn?.swing.timestamp;
+  }
+
+  private checkServeReversal(s: PointerSample): SwingEvent | null {
+    const pending = this.softServe!;
+    const { pivot, swing, speed } = pending;
+    if (s.t <= swing.timestamp + SERVE_REVERSAL_S) {
+      if ((s.x - pivot.x) * Math.sign(swing.direction) >= 0) {
+        pending.pivot = s;
+      } else {
+        const elapsed = s.t - pivot.t;
+        if (elapsed + 1e-9 >= MIN_WINDOW_S) {
+          const reverseX = (s.x - pivot.x) / elapsed;
+          if (Math.abs(reverseX) > speed) {
+            const reversed = this.recognize(s.t, elapsed, reverseX, (s.y - pivot.y) / elapsed, true);
+            if (reversed) return this.commit(reversed);
+          }
+        }
+      }
+    }
+    return this.flush(s.t, true);
   }
 
   private commit(swing: SwingEvent): SwingEvent {
