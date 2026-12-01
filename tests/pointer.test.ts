@@ -85,6 +85,22 @@ describe('PointerSwingDetector', () => {
     expect(events).toMatchObject([{ event: { shotType } }]);
   });
 
+  it.each([['topspin', -1], ['slice', 1]] as const)(
+    'recognizes %s as an accelerating brush passes the return trigger',
+    (shotType, sign) => {
+      const detector = new PointerSwingDetector();
+      const samples = [
+        { t: 0, x: 0, y: 0 },
+        { t: 0.02, x: 0.012, y: sign * 0.0045 },
+        { t: 0.033, x: 0.031, y: sign * 0.0118 },
+        { t: 0.05, x: 0.065, y: sign * 0.025 },
+      ];
+      expect(samples.map((sample) => detector.update(sample)).filter(Boolean)).toMatchObject([
+        { shotType, timestamp: 0.033 },
+      ]);
+    },
+  );
+
   it('rejects an upward flick with too little sideways intent', () => {
     const d = new PointerSwingDetector();
     const events = feed(d, 0, 0.1, (p) => ({ x: 0.3 + 0.15 * p, y: 0.7 - 0.5 * p }));

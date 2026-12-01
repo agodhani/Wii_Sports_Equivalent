@@ -95,7 +95,10 @@ export class PointerSwingDetector {
       return null;
     }
 
-    const shotType = classifyShot(horizontal * span, -vy * span, MIN_RISE);
+    // A return can trigger before the motion window fills. Use the same
+    // minimum rise rate for a partial window without changing the brush slope.
+    const minRise = serving ? MIN_RISE : MIN_RISE * Math.min(1, span / WINDOW_S);
+    const shotType = classifyShot(horizontal * span, -vy * span, minRise);
     const lateral = serving ? Math.abs(vy) <= horizontal * MAX_LOB_SLOPE :
       horizontal > Math.abs(vy) || (shotType === 'lob' && -vy <= horizontal * MAX_LOB_SLOPE);
     if (horizontal + 1e-9 >= trigger && lateral) {
