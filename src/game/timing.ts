@@ -1,4 +1,4 @@
-import { CONTACT_WINDOW_S } from './hit';
+import { CONTACT_WINDOW_S, inContactWindow } from './hit';
 
 export const CUE_LEAD_S = 0.9;
 export type CuePhase = 'approach' | 'window' | 'late';
@@ -18,6 +18,6 @@ export function timingCue(
 ): { phase: CuePhase; closeness: number } {
   const closeness = clamp(1 - (idealT - now) / CUE_LEAD_S, 0, 1);
   const phase: CuePhase =
-    Math.abs(now - idealT) <= window ? 'window' : now > idealT ? 'late' : 'approach';
+    inContactWindow(now - idealT, window) ? 'window' : now > idealT ? 'late' : 'approach';
   return { phase, closeness };
 }

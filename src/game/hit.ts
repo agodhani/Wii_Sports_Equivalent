@@ -11,9 +11,13 @@ export interface IncomingBall {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+export function inContactWindow(offset: number, window: number): boolean {
+  return Math.abs(offset) <= window + 1e-9;
+}
+
 export function resolveHit(swing: SwingEvent, incoming: IncomingBall, window = CONTACT_WINDOW_S): ShotCommand | null {
   const dt = swing.timestamp - incoming.idealContactTime;
-  if (Math.abs(dt) > window + 1e-9) return null;
+  if (!inContactWindow(dt, window)) return null;
   if (swing.side !== incoming.ballSide) return null;
 
   let targetX = (dt / window) * 3.0; // early (−dt) → left, late (+dt) → right
