@@ -4,7 +4,7 @@
  * swings and `hits` the ones that actually connected — so hitRate is
  * hits/chances and avgOffMs is the mean timing error across accepted swings.
  */
-export interface MatchStats {
+interface MatchStats {
   chances: number;
   hits: number;
   perfects: number;

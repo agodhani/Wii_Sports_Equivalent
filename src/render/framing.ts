@@ -10,7 +10,7 @@
  * framing changes continuously with no jump at the boundary.
  */
 
-export interface Framing {
+interface Framing {
   fov: number;
   pos: { x: number; y: number; z: number };
 } // camera looks at (0, 0, -2)
@@ -67,9 +67,7 @@ export function fitCamera(aspect: number): Framing {
     const depthNeeded = Math.max(Math.abs(p.x) / kx, Math.abs(yView) / ky);
     sReq = Math.max(sReq, (depthNeeded - c) / AXIS_LEN);
   }
-  // Never pull closer than the desktop spot — when the FOV alone covers the
-  // points (sReq < 1) the position stays put and only the FOV widens.
-  const s = 1 + Math.max(0, sReq - 1) * g;
+  const s = 1 + (sReq - 1) * g;
   return {
     fov,
     pos: { x: 0, y: AXIS.y * s, z: LOOK.z + AXIS.z * s },
