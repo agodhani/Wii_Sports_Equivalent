@@ -39,14 +39,25 @@ const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2
 
 function detect(samples: PointerSample[], serving: boolean) {
   const detector = new PointerSwingDetector();
-  for (const sample of samples) {
-    const swing = detector.update(sample, serving) ?? detector.flush(sample.t, serving);
-    if (swing) return { swing, emittedAt: sample.t };
+  let next = 0;
+  const end = samples[samples.length - 1].t + 0.25;
+  for (let frame = Math.floor(samples[0].t * 60); frame / 60 <= end; frame++) {
+    const now = frame / 60;
+    let swing = null;
+    while (next < samples.length && samples[next].t <= now) {
+      swing = detector.update(samples[next++], serving) ?? swing;
+    }
+    swing ??= detector.flush(now, serving);
+    if (swing) return { swing, emittedAt: now };
   }
-  const emittedAt = samples[samples.length - 1].t + 0.05;
-  const swing = detector.flush(emittedAt, serving);
-  return { swing, emittedAt };
+  return { swing: null, emittedAt: end };
 }
+
+it('counts a soft serve released by the frame loop after the last mouse sample', () => {
+  const { swing, emittedAt } = detect([{ t: 0, x: 0.5, y: 0 }, { t: 0.04, x: 0.472, y: 0 }], true);
+  expect(swing?.timestamp).toBe(0.04);
+  expect(emittedAt).toBeGreaterThanOrEqual(0.12);
+});
 
 const PLAYER_STRIKE_Z = 9.8;
 const soloLaunch = launchBall({ x: 0, y: 0.8, z: CPU_STRIKE_Z }, cpuReturn(0, 0, 1, () => 0.5)!);
