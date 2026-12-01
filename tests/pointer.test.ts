@@ -30,6 +30,14 @@ const horizontal = (x0: number, x1: number) => (p: number) => ({
 });
 
 describe('PointerSwingDetector', () => {
+  it('includes exactly 30 ms at a nonzero clock origin', () => {
+    const detector = new PointerSwingDetector();
+    detector.update({ t: 10, x: 0, y: 0 }, true);
+    expect(detector.update({ t: 10.029, x: 0.058, y: 0 }, true)).toBeNull();
+    expect(detector.update({ t: 10.030, x: 0.060, y: 0 }, true))
+      .toMatchObject({ timestamp: 10.030 });
+  });
+
   it.each([[false, 0.9], [true, 0.65]] as const)('uses the right speed boundary (serving: %s)', (serving, threshold) => {
     const swipe = (speed: number, dy = 0) => {
       const d = new PointerSwingDetector();

@@ -30,7 +30,9 @@ test('players trade pointer returns and score using the signaling relay', async 
     await serveWhenReady(guest);
     const hostSwing = await swingAtNextBall(host);
     expect(hostSwing.timing).not.toBeNull();
-    expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
+    const guestSwing = await swingAtNextBall(guest, null, -1);
+    expect(guestSwing.timing).not.toBeNull();
+    expect(guestSwing.contact, JSON.stringify(guestSwing.timing)).toBe(true);
     await Promise.all([waitForRally(host), waitForRally(guest)]);
     for (const page of [host, guest]) {
       await expect(page.locator('#online-path')).toHaveText('Relayed connection');

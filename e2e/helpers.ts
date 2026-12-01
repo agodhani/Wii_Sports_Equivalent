@@ -206,15 +206,11 @@ export async function swingAtNextBall(
         dispatch('pointermove', 1, 0.055);
         dispatch('pointerup', 1, 0.056);
       } else {
-        let lastDispatch = -Infinity;
-        for (;;) {
-          const now = performance.now();
-          const k = Math.min(1, (now - t0) / 1000 / DUR_S);
-          if (now - lastDispatch >= 8 || k >= 1) {
-            dispatch('pointermove', k, k * DUR_S);
-            lastDispatch = now;
-          }
-          if (k >= 1) break;
+        for (let i = 0; i <= 10; i++) {
+          const k = i / 10;
+          const offset = k * DUR_S;
+          while (performance.now() < t0 + offset * 1000) { /* keep the samples in one browser task */ }
+          dispatch('pointermove', k, offset);
         }
       }
       const timing = {

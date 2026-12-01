@@ -81,7 +81,7 @@ export class PointerSwingDetector {
 
     const oldest = sparseStart ?? this.history[0];
     const span = s.t - oldest.t;
-    if (span < MIN_WINDOW_S) return null;
+    if (span + 1e-9 < MIN_WINDOW_S) return null;
 
     const vx = (s.x - oldest.x) / span;
     const vy = (s.y - oldest.y) / span;
