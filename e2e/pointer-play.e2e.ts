@@ -91,6 +91,14 @@ for (const [label, slope, dir] of [['Topspin', 0.55, 1], ['Lob', 1.35, -1], ['Sl
   });
 }
 
+test('a return that starts sideways and then brushes upward keeps its topspin', async ({ page }) => {
+  await openGame(page);
+  await page.click('#home-pointer');
+  const { contact, flash, timing } = await swingAtNextBall(page, null, 1, 1.35, false, undefined, true);
+  expect(contact, `Topspin brush did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
+  expect(flash).toMatch(/^Topspin! · (Perfect|Early|Late)!$/);
+});
+
 test('player swings to serve, gets two attempts, and changes court after a double fault', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');

@@ -92,7 +92,8 @@ describe('PointerSwingDetector', () => {
     expect(event.direction).toBeGreaterThan(0);
     expect(event.speed).toBeGreaterThanOrEqual(4);
     expect(event.speed).toBeLessThanOrEqual(12);
-    expect(event.timestamp).toBe(s.t);
+    expect(event.timestamp).toBeCloseTo(4 / HZ);
+    expect(s.t).toBeGreaterThanOrEqual(event.timestamp);
   });
 
   it('fires direction < 0 on a leftward flick', () => {
@@ -143,6 +144,31 @@ describe('PointerSwingDetector', () => {
     },
   );
 
+  it.each([['topspin', -1], ['slice', 1]] as const)(
+    'upgrades a flat-start brush to %s without changing its contact timestamp',
+    (shotType, sign) => {
+      const detector = new PointerSwingDetector();
+      detector.update({ t: 0, x: 0, y: 0 });
+      detector.update({ t: 0.02, x: 0.012, y: sign * 0.001 });
+      expect(detector.update({ t: 0.033, x: 0.033, y: sign * 0.004 })).toBeNull();
+      expect(detector.pendingReturnAt).toBe(0.033);
+      expect(detector.flush(0.045, false)).toBeNull();
+      expect(detector.update({ t: 0.05, x: 0.065, y: sign * 0.026 }))
+        .toMatchObject({ shotType, timestamp: 0.033 });
+      expect(detector.flush(0.1, false)).toBeNull();
+    },
+  );
+
+  it('emits one flat return on expiry with no new pointer motion', () => {
+    const detector = new PointerSwingDetector();
+    detector.update({ t: 0, x: 0, y: 0 });
+    expect(detector.update({ t: 0.04, x: 0.04, y: 0 })).toBeNull();
+    expect(detector.flush(0.064, false)).toBeNull();
+    expect(detector.flush(0.065, false)).toMatchObject({ shotType: 'flat', timestamp: 0.04 });
+    expect(detector.pendingReturnAt).toBeUndefined();
+    expect(detector.flush(0.1, false)).toBeNull();
+  });
+
   it('rejects an upward flick with too little sideways intent', () => {
     const d = new PointerSwingDetector();
     const events = feed(d, 0, 0.1, (p) => ({ x: 0.3 + 0.15 * p, y: 0.7 - 0.5 * p }));
@@ -192,7 +218,8 @@ describe('PointerSwingDetector', () => {
     d.beginContact({ t: 0.1, x: 0.2, y: 0.5 });
 
     expect(d.update({ t: 0.12, x: 0.35, y: 0.5 })).toBeNull();
-    expect(d.update({ t: 0.14, x: 0.5, y: 0.5 })).toMatchObject({ shotType: 'flat' });
+    expect(d.update({ t: 0.14, x: 0.5, y: 0.5 })).toBeNull();
+    expect(d.flush(0.145, false, true)).toMatchObject({ shotType: 'flat', timestamp: 0.14 });
   });
 
   it('merges back-to-back flicks into one event, fires again after a hold', () => {

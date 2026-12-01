@@ -31,6 +31,7 @@ const MAX_LOB_SLOPE = 2.5;
 const MAX_DOWN_SERVE_SLOPE = 2;
 const DOWN_SERVE_SPEED_ALLOWANCE = 1;
 const SERVE_REVERSAL_S = 0.05;
+const BRUSH_GRACE_S = 0.025;
 const RESET_SPEED = 0.4;
 const COOLDOWN_S = 0.25;
 const POINTER_POWER_BASE = 1.2;
@@ -45,6 +46,7 @@ export class PointerSwingDetector {
   private history: PointerSample[] = [];
   private triggeredAt = 0;
   private softServe: { swing: SwingEvent; speed: number; pivot: PointerSample } | null = null;
+  private flatReturn: { swing: SwingEvent; origin: PointerSample } | null = null;
 
   /** Live horizontal pointer speed, viewport-widths/sec — for the swing meter. */
   strength = 0;
@@ -55,6 +57,7 @@ export class PointerSwingDetector {
     this.triggeredAt = 0;
     this.strength = 0;
     this.softServe = null;
+    this.flatReturn = null;
   }
 
   beginContact(s: PointerSample): void {
@@ -63,6 +66,8 @@ export class PointerSwingDetector {
   }
 
   update(s: PointerSample, serving = false): SwingEvent | null {
+    if (serving) this.flatReturn = null;
+    else this.softServe = null;
     const trigger = serving ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER;
     const previous = this.history[this.history.length - 1];
     let sparseStart: PointerSample | undefined;
@@ -94,7 +99,7 @@ export class PointerSwingDetector {
     this.strength = horizontal;
 
     if (this.softServe) {
-      if (!serving || s.t > this.softServe.swing.timestamp + SERVE_REVERSAL_S) {
+      if (s.t > this.softServe.swing.timestamp + SERVE_REVERSAL_S) {
         return this.flush(s.t, serving);
       }
       const { pivot, swing, speed } = this.softServe;
@@ -114,6 +119,18 @@ export class PointerSwingDetector {
       return this.flush(s.t, serving);
     }
 
+    if (this.flatReturn) {
+      const { swing, origin } = this.flatReturn;
+      if (s.t <= swing.timestamp + BRUSH_GRACE_S) {
+        const elapsed = s.t - origin.t;
+        const brush = this.recognize(s.t, elapsed, (s.x - origin.x) / elapsed, (s.y - origin.y) / elapsed, false);
+        if (brush && brush.shotType !== 'flat' && brush.direction * swing.direction > 0) {
+          return this.commit({ ...swing, shotType: brush.shotType });
+        }
+      }
+      return this.flush(s.t, serving);
+    }
+
     if (this.state === 'cooldown') {
       if (horizontal < RESET_SPEED && s.t - this.triggeredAt >= COOLDOWN_S) {
         this.state = 'idle';
@@ -127,18 +144,29 @@ export class PointerSwingDetector {
       this.softServe = { swing, speed: horizontal, pivot: s };
       return null;
     }
+    if (!serving && swing.shotType === 'flat' && span < WINDOW_S) {
+      this.flatReturn = { swing, origin: oldest };
+      return null;
+    }
     return this.commit(swing);
   }
 
   flush(now: number, serving: boolean, contactEnded = false): SwingEvent | null {
+    if (serving) this.flatReturn = null;
     if (!serving) this.softServe = null;
-    const pending = this.softServe;
-    return pending && (contactEnded || now >= pending.swing.timestamp + SERVE_REVERSAL_S)
+    const pending = this.softServe ?? this.flatReturn;
+    const grace = serving ? SERVE_REVERSAL_S : BRUSH_GRACE_S;
+    return pending && (contactEnded || now >= pending.swing.timestamp + grace)
       ? this.commit(pending.swing) : null;
+  }
+
+  get pendingReturnAt(): number | undefined {
+    return this.flatReturn?.swing.timestamp;
   }
 
   private commit(swing: SwingEvent): SwingEvent {
     this.softServe = null;
+    this.flatReturn = null;
     this.state = 'cooldown';
     this.triggeredAt = swing.timestamp;
     return swing;

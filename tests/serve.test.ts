@@ -49,7 +49,7 @@ describe('serving', () => {
   it('faults a weak but recognized swipe into the net before its otherwise legal landing', () => {
     const pointer = new PointerSwingDetector();
     pointer.update({ t: 0, x: 0.6, y: 0.5 });
-    const swing = pointer.update({ t: 0.04, x: 0.55, y: 0.5 });
+    const swing = pointer.update({ t: 0.04, x: 0.55, y: 0.5 }) ?? pointer.flush(0.07, false);
     expect(swing).not.toBeNull();
     const shot = serveShot('player', 'deuce', swing);
     const flight = serveFlight('player', 'deuce', shot);

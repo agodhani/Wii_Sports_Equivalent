@@ -118,6 +118,7 @@ export async function swingAtNextBall(
   upwardSlope = 0,
   touch = false,
   onlinePath?: 'relayed',
+  flatStart = false,
 ): Promise<{
   flash: string | null;
   visibleFlash: string | null;
@@ -134,7 +135,7 @@ export async function swingAtNextBall(
   // samples keep their source timestamps even if the batch is delivered late,
   // like coalesced motion. The real detector and contact still run in the game.
   return page.evaluate(
-    async ({ prevIdeal, dir, upwardSlope, touch, onlinePath }) => {
+    async ({ prevIdeal, dir, upwardSlope, touch, onlinePath, flatStart }) => {
       const LEAD_S = 0.06;
       const DUR_S = 0.08;
       const SPIN_S = 0.4;
@@ -185,7 +186,8 @@ export async function swingAtNextBall(
       let events = 0;
       const dispatch = (type: string, k: number, offset: number, pointerId = 1) => {
         const fx = dir > 0 ? 0.32 + 0.36 * k : 0.68 - 0.36 * k;
-        const y = innerHeight / 2 + upwardSlope * 0.36 * innerWidth * (0.5 - k);
+        const progress = flatStart ? Math.max(0, k - 0.42) : k - 0.5;
+        const y = innerHeight / 2 - upwardSlope * 0.36 * innerWidth * progress;
         const event = new PointerEvent(type, {
           clientX: fx * innerWidth,
           clientY: y,
@@ -205,6 +207,11 @@ export async function swingAtNextBall(
         dispatch('pointerup', 1.4, 0.043, 2);
         dispatch('pointermove', 1, 0.055);
         dispatch('pointerup', 1, 0.056);
+      } else if (flatStart) {
+        for (const offset of [0, 0.02, 0.032, 0.05, 0.08]) {
+          while (performance.now() < t0 + offset * 1000) { /* keep the samples in one browser task */ }
+          dispatch('pointermove', offset / DUR_S, offset);
+        }
       } else {
         for (let i = 0; i <= 10; i++) {
           const k = i / 10;
@@ -233,7 +240,7 @@ export async function swingAtNextBall(
         contact: s.rally > rally,
       };
     },
-    { prevIdeal, dir, upwardSlope, touch, onlinePath },
+    { prevIdeal, dir, upwardSlope, touch, onlinePath, flatStart },
   );
 }
 
