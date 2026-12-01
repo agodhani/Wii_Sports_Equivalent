@@ -251,19 +251,15 @@ export async function swingServe(page: Page, fault = false, distance = 0.36, upw
   const target = (s.playerScore + s.cpuScore) % 2 === 0 ? -1 : 1;
   await page.evaluate(({ dir, distance, upwardSlope }) => {
     const t0 = performance.now();
-    let lastDispatch = -Infinity;
-    for (;;) {
-      const now = performance.now();
-      const k = Math.min(1, (now - t0) / 80);
-      if (now - lastDispatch >= 8 || k >= 1) {
-        const x = 0.5 + dir * distance * (k - 0.5);
-        const y = innerHeight / 2 + upwardSlope * distance * innerWidth * (0.5 - k);
-        window.dispatchEvent(
-          new PointerEvent('pointermove', { clientX: x * innerWidth, clientY: y }),
-        );
-        lastDispatch = now;
-      }
-      if (k >= 1) break;
+    for (let offset = 0; offset <= 80; offset += 8) {
+      while (performance.now() < t0 + offset) { /* keep the samples in one browser task */ }
+      const k = offset / 80;
+      const event = new PointerEvent('pointermove', {
+        clientX: (0.5 + dir * distance * (k - 0.5)) * innerWidth,
+        clientY: innerHeight / 2 + upwardSlope * distance * innerWidth * (0.5 - k),
+      });
+      Object.defineProperty(event, 'timeStamp', { value: t0 + offset });
+      window.dispatchEvent(event);
     }
   }, { dir: fault ? -target : target, distance, upwardSlope });
   await page.waitForFunction(() => !(window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
