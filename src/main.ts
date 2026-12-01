@@ -5,7 +5,7 @@ import { PointerSwingDetector, POINTER_TRIGGER, POINTER_SERVE_TRIGGER } from './
 import { Match, type ServiceSide, type Winner } from './game/match';
 import { BALL_RADIUS, GRAVITY, RESTITUTION, stepBall, timeToReachZ, launchBall, predictAtZ, type BallState } from './game/ball';
 import { COURT_HALF_W, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
-import { resolveHit, inContactWindow, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
+import { resolveHit, awaitingReturn, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
 import { timingCue } from './game/timing';
 import { newStats, summarize } from './game/stats';
 import { loadRecords, saveRecords, applyResult, type Records } from './game/records';
@@ -958,11 +958,8 @@ async function main() {
             if (pendingPerfect) stats.perfects++;
             stats.longestRally = Math.max(stats.longestRally, rally);
             launch({ x: ball.pos.x, y: Math.max(ball.pos.y, 0.8), z: ball.pos.z }, pendingShot, now);
-          } else if (incoming && (
-            now <= incoming.idealContactTime + contactWindow() ||
-            (inputMode === 'pointer' && pointerDetector.pendingReturnAt !== undefined &&
-              inContactWindow(pointerDetector.pendingReturnAt - incoming.idealContactTime, contactWindow()))
-          )) {
+          } else if (incoming && awaitingReturn(now, incoming.idealContactTime, contactWindow(),
+            inputMode === 'pointer' ? pointerDetector.pendingReturnAt : undefined)) {
             // The window is still open, or an on-time pointer stroke is being classified.
           } else {
             // missed

@@ -15,6 +15,10 @@ export function inContactWindow(offset: number, window: number): boolean {
   return Math.abs(offset) <= window + 1e-9;
 }
 
+export function awaitingReturn(now: number, ideal: number, window: number, pendingAt?: number): boolean {
+  return now <= ideal + window || (pendingAt !== undefined && inContactWindow(pendingAt - ideal, window));
+}
+
 export function resolveHit(swing: SwingEvent, incoming: IncomingBall, window = CONTACT_WINDOW_S): ShotCommand | null {
   const dt = swing.timestamp - incoming.idealContactTime;
   if (!inContactWindow(dt, window)) return null;

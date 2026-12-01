@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POINTER_CONTACT_WINDOW_S, resolveHit } from '../src/game/hit';
+import { awaitingReturn, POINTER_CONTACT_WINDOW_S, resolveHit } from '../src/game/hit';
 import { serveFlight, serveShot } from '../src/game/serve';
 import { PointerSwingDetector, type PointerSample } from '../src/input/pointer';
 import { Singles } from '../src/multiplayer/singles';
@@ -45,6 +45,35 @@ function detect(samples: PointerSample[], serving: boolean) {
   return { swing, emittedAt };
 }
 
+function soloReturn(samples: PointerSample[]) {
+  const detector = new PointerSwingDetector();
+  const idealContactTime = 1;
+  const incoming = { idealContactTime, ballSide: 'forehand' } as const;
+  const window = POINTER_CONTACT_WINDOW_S;
+  let nextSample = 0;
+  for (let frame = 0; frame <= 90; frame++) {
+    const now = frame / 60;
+    let swing = null;
+    while (nextSample < samples.length && samples[nextSample].t <= now) {
+      swing = detector.update(samples[nextSample++]) ?? swing;
+    }
+    swing ??= detector.flush(now, false);
+    if (swing && resolveHit(swing, incoming, window)) return true;
+    if (!awaitingReturn(now, idealContactTime, window, detector.pendingReturnAt)) return false;
+  }
+  return false;
+}
+
+it('lets an on-time flat return finish classification after the solo deadline, but not a late one', () => {
+  const swipe = (triggerAt: number) => [
+    { t: triggerAt - 0.04, x: 0, y: 0 },
+    { t: triggerAt, x: 0.04, y: 0 },
+  ];
+  expect(soloReturn(swipe(1.199))).toBe(true);
+  expect(soloReturn(swipe(1.201))).toBe(false);
+  expect(soloReturn([])).toBe(false);
+});
+
 describe('seeded pointer playability', () => {
   // Pre-generate both batches so each test gets the same inputs even when selected alone.
   const batches = [0.1, 0.15].map((jitter) => ({
@@ -85,8 +114,8 @@ describe('seeded pointer playability', () => {
           if (engine.snapshot(arrival).contact) serves[role]++;
         }
       }
+      if (soloReturn(samples)) returns.solo++;
       if (!swing) continue;
-      if (resolveHit(swing, { idealContactTime: 1, ballSide: swing.side }, POINTER_CONTACT_WINDOW_S)) returns.solo++;
       for (const role of roles) {
         const server = role === 'host' ? 'guest' : 'host';
         const { engine, now, serve } = openServe(server);
