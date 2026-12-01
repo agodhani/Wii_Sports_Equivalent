@@ -148,6 +148,24 @@ test('player swings to serve, gets two attempts, and changes court after a doubl
   expect(await flash.getAttribute('data-serve-shot-label')).toBeNull();
 });
 
+test('a soft serve wind-up followed by a stronger reversal goes into the intended box', async ({ page }) => {
+  await openGame(page);
+  await page.click('#home-pointer');
+  await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
+  await expect(page.locator('#hint')).toHaveText('Swipe left to serve');
+  await page.evaluate(() => {
+    const start = performance.now();
+    for (const [offset, x] of [[0, 0.5], [40, 0.528], [80, 0.395]]) {
+      while (performance.now() < start + offset) { /* keep the gesture in one browser task */ }
+      const e = new PointerEvent('pointermove', { clientX: x * innerWidth, clientY: innerHeight / 2 });
+      Object.defineProperty(e, 'timeStamp', { value: start + offset });
+      window.dispatchEvent(e);
+    }
+  });
+  await waitForPhase(page, 'rally');
+  expect((await state(page)).serveAttempt).toBe(1);
+});
+
 test('a gentle, correctly aimed pointer serve clears the net and lights the meter', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');

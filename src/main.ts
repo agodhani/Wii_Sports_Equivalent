@@ -393,7 +393,12 @@ async function main() {
     window.addEventListener(type, (e) => {
       if (inputMode !== 'pointer' || e.pointerType !== 'touch' || !e.isPrimary) return;
       if (type === 'pointerdown') pointerDetector.beginContact(pointerSample(e));
-      else pointerDetector.reset();
+      else {
+        if (type === 'pointerup') {
+          pendingPointerSwing ??= pointerDetector.flush(e.timeStamp / 1000, isPlayerServing(), true);
+        }
+        pointerDetector.reset();
+      }
     });
   }
 
@@ -763,6 +768,7 @@ async function main() {
       scene.setArmVisible(false);
     }
     const playerServing = isPlayerServing();
+    if (inputMode === 'pointer') pendingPointerSwing ??= pointerDetector.flush(now, playerServing);
     if (match.phase === 'menu' || match.phase === 'gameover' || online?.snapshot?.phase === 'gameover') {
       hud.hideSwingMeter();
     } else if (inputMode === 'pointer') {

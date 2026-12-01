@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { POINTER_CONTACT_WINDOW_S, resolveHit } from '../src/game/hit';
 import { serveFlight, serveShot } from '../src/game/serve';
-import { PointerSwingDetector } from '../src/input/pointer';
+import { PointerSwingDetector, type PointerSample } from '../src/input/pointer';
 import { Singles } from '../src/multiplayer/singles';
 import type { Role } from '../src/multiplayer/transport';
 
@@ -34,6 +34,17 @@ const trials = 1200;
 let seed = 74333;
 const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32);
 
+function detect(samples: PointerSample[], serving: boolean) {
+  const detector = new PointerSwingDetector();
+  for (const sample of samples) {
+    const swing = detector.update(sample, serving) ?? detector.flush(sample.t, serving);
+    if (swing) return { swing, emittedAt: sample.t };
+  }
+  const emittedAt = samples[samples.length - 1].t + 0.05;
+  const swing = detector.flush(emittedAt, serving);
+  return { swing, emittedAt };
+}
+
 describe('seeded pointer playability', () => {
   // Pre-generate both batches so each test gets the same inputs even when selected alone.
   const batches = [0.1, 0.15].map((jitter) => ({
@@ -56,20 +67,19 @@ describe('seeded pointer playability', () => {
     }),
   }));
 
-  it.each(batches)('returns at least 70% and lands at least 80% of serves (±$jitter s)', ({ swipes }) => {
+  it.each(batches.map(({ jitter }) => jitter))('returns at least 70%% and lands at least 80%% of serves (±%s s)', (jitter) => {
+    const { swipes } = batches.find((batch) => batch.jitter === jitter)!;
     const returns = { solo: 0, host: 0, guest: 0 };
     const serves = { solo: 0, host: 0, guest: 0 };
     for (const samples of swipes) {
-      const returnDetector = new PointerSwingDetector();
-      const serveDetector = new PointerSwingDetector();
-      const swing = samples.map((sample) => returnDetector.update(sample)).find((s) => s !== null);
-      const serveSwing = samples.map((sample) => serveDetector.update(sample, true)).find((s) => s !== null);
+      const { swing, emittedAt } = detect(samples, false);
+      const { swing: serveSwing, emittedAt: serveEmittedAt } = detect(samples, true);
       if (serveSwing) {
         const shot = serveShot('player', 'deuce', serveSwing, 0, true);
         if (!serveFlight('player', 'deuce', shot).fault) serves.solo++;
         for (const role of roles) {
           const { engine, now, serve } = openServe(role);
-          const arrival = now + (role === 'guest' ? 0.45 : 0) + 0.009;
+          const arrival = now + serveEmittedAt - serveSwing.timestamp + (role === 'guest' ? 0.45 : 0) + 0.009;
           engine.submit(role, { ...serveSwing, type: 'serve', attempt: serve.id, offset: 0 }, arrival);
           engine.advance(arrival, hands);
           if (engine.snapshot(arrival).contact) serves[role]++;
@@ -84,7 +94,7 @@ describe('seeded pointer playability', () => {
         engine.advance(now, hands);
         const contact = engine.snapshot(now).contact!;
         const offset = swing.timestamp - 1;
-        const arrival = contact.at + offset + (role === 'guest' ? 0.45 : 0) + 0.009;
+        const arrival = contact.at + emittedAt - 1 + (role === 'guest' ? 0.45 : 0) + 0.009;
         engine.advance(arrival, hands);
         engine.submit(role, { ...swing, type: 'swing', shot: contact.id, side: contact.side, offset }, arrival);
         const check = Math.max(arrival + 0.01, contact.at + 0.02);
@@ -92,6 +102,7 @@ describe('seeded pointer playability', () => {
         if (engine.snapshot(check).rally === 1) returns[role]++;
       }
     }
+    console.info({ jitter, trials, returns, serves });
     for (const role of ['solo', ...roles] as const) {
       expect(returns[role], `${role} successful returns out of ${trials}`).toBeGreaterThanOrEqual(0.7 * trials);
       expect(serves[role], `${role} in-bounds serves out of ${trials}`).toBeGreaterThanOrEqual(0.8 * trials);

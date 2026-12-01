@@ -28,6 +28,21 @@ function openingServe() {
   return { host, first: host.snapshot(2.1).contact! };
 }
 
+function hostPointerServe() {
+  const match = new Singles(0);
+  match.setPaused(false, 0);
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    const now = attempt * 3;
+    match.advance(now, hands);
+    match.submit('guest', serveInput(match.snapshot(now), true), now);
+    match.advance(now + 1.1, hands);
+  }
+  match.setPointer('host', true);
+  match.advance(27, hands);
+  expect(match.snapshot(27)).toMatchObject({ server: 'host', serveAttempt: 1 });
+  return match;
+}
+
 describe('multiplayer singles', () => {
   it('keeps the server for a game, rotates after each game, and ends at six games with a two-game margin', () => {
     const match = new Singles(0);
@@ -138,26 +153,88 @@ describe('multiplayer singles', () => {
   });
 
   it('accepts a current host pointer serve after a delayed frame', () => {
-    const match = new Singles(0);
-    match.setPaused(false, 0);
-    for (let attempt = 1; attempt <= 8; attempt++) {
-      const now = attempt * 3;
-      match.advance(now, hands);
-      match.submit('guest', serveInput(match.snapshot(now), true), now);
-      match.advance(now + 1.1, hands);
-    }
-    match.setPointer('host', true);
-    match.advance(27, hands);
+    const match = hostPointerServe();
     const ready = match.snapshot(27);
     expect(ready.server).toBe('host');
     const input = { ...serveInput(ready), offset: 0.23 };
     match.submit('host', { ...input, attempt: input.attempt - 1 }, 27.55);
+    match.submit('guest', input, 27.55);
+    match.submit('host', { ...input, offset: -0.01 }, 27.55);
+    match.submit('host', { ...input, offset: 2 }, 27.55);
     expect(match.snapshot(27.55).serve).toEqual(ready.serve);
     match.submit('host', input, 27.55);
     match.advance(27.55, hands);
     expect(match.snapshot(27.55)).toMatchObject({
       serve: null, phase: 'rally', contact: { receiver: 'guest' },
     });
+    const accepted = match.snapshot(27.55);
+    match.submit('host', { ...input, direction: 1 }, 27.56);
+    match.advance(27.56, hands);
+    expect(match.snapshot(27.56)).toMatchObject({ serve: null, contact: accepted.contact, fault: null });
+  });
+
+  it('rekeys a waiting serve on reconnect and resumes an in-flight fault exactly once', () => {
+    const match = hostPointerServe();
+    const ready = match.snapshot(27);
+    const input = { ...serveInput(ready, true), speed: 4, direction: 0.65 / 4 };
+    match.setPaused(true, 27.1);
+    match.submit('host', input, 27.5);
+    expect(match.snapshot(27.5)).toMatchObject({ paused: true, serve: ready.serve });
+    match.setPaused(false, 28);
+    const reopened = match.snapshot(28).serve!;
+    expect(reopened.id).not.toBe(input.attempt);
+    match.submit('host', input, 28.4);
+    expect(match.snapshot(28.4).serve).toEqual(reopened);
+
+    const valid = { ...input, attempt: reopened.id };
+    match.submit('host', valid, 28.4);
+    match.advance(28.5, hands);
+    match.setPaused(true, 28.5);
+    match.advance(30, hands);
+    expect(match.snapshot(30)).toMatchObject({ paused: true, serve: null, fault: null, serveAttempt: 1 });
+    match.setPaused(false, 31);
+    match.submit('host', valid, 31);
+    match.advance(31.5, hands);
+    expect(match.snapshot(31.5)).toMatchObject({ serve: null, fault: null, serveAttempt: 1 });
+    match.advance(32.2, hands);
+    expect(match.snapshot(32.2)).toMatchObject({ fault: 'fault', serveAttempt: 2, scores: { host: 0, guest: 0 } });
+    match.advance(33, hands);
+    const second = match.snapshot(33).serve;
+    expect(second).not.toBeNull();
+    match.submit('host', valid, 33);
+    expect(match.snapshot(33).serve).toEqual(second);
+  });
+
+  it('keeps the 250 ms local camera serve delivery limit', () => {
+    const match = hostPointerServe();
+    match.setPointer('host', false);
+    const ready = match.snapshot(27);
+    const input = serveInput(ready);
+    match.submit('host', input, 27.251);
+    expect(match.snapshot(27.251).serve).toEqual(ready.serve);
+    match.submit('host', { ...input, offset: 0.003 }, 27.252);
+    match.advance(27.252, hands);
+    expect(match.snapshot(27.252)).toMatchObject({ serve: null, contact: { receiver: 'guest' } });
+  });
+
+  it.each([
+    [true, -0.2, 0.749, 1],
+    [true, 0.2, 0.749, 1],
+    [true, -0.201, 0.749, 0],
+    [true, 0.201, 0.749, 0],
+    [true, 0.2, 0.751, 0],
+    [false, 0.15, 0.749, 1],
+    [false, 0.151, 0.749, 0],
+  ] as const)('checks guest return contact (pointer %s, offset %s, delivery delay %s)', (pointer, offset, delay, rally) => {
+    const match = hostPointerServe();
+    match.setPointer('guest', pointer);
+    match.submit('host', { ...serveInput(match.snapshot(27)), speed: 4, direction: -0.65 / 4 }, 27);
+    match.advance(27, hands);
+    const contact = match.snapshot(27).contact!;
+    const delivery = contact.at + offset + delay;
+    match.submit('guest', { ...swing, shot: contact.id, side: contact.side, offset }, delivery);
+    match.advance(delivery, hands);
+    expect(match.snapshot(delivery).rally).toBe(rally);
   });
 
   it('publishes a full-power host serve cue early enough for a relayed guest to return it', () => {

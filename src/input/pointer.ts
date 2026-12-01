@@ -30,6 +30,7 @@ const MIN_RISE = 0.012;             // viewport widths
 const MAX_LOB_SLOPE = 2.5;
 const MAX_DOWN_SERVE_SLOPE = 2;
 const DOWN_SERVE_SPEED_ALLOWANCE = 1;
+const SERVE_REVERSAL_S = 0.05;
 const RESET_SPEED = 0.4;
 const COOLDOWN_S = 0.25;
 const POINTER_POWER_BASE = 1.2;
@@ -43,6 +44,7 @@ export class PointerSwingDetector {
   private state: 'idle' | 'cooldown' = 'idle';
   private history: PointerSample[] = [];
   private triggeredAt = 0;
+  private softServe: { swing: SwingEvent; speed: number; pivot: PointerSample } | null = null;
 
   /** Live horizontal pointer speed, viewport-widths/sec — for the swing meter. */
   strength = 0;
@@ -52,6 +54,7 @@ export class PointerSwingDetector {
     this.history = [];
     this.triggeredAt = 0;
     this.strength = 0;
+    this.softServe = null;
   }
 
   beginContact(s: PointerSample): void {
@@ -90,6 +93,27 @@ export class PointerSwingDetector {
     const horizontal = Math.abs(vx);
     this.strength = horizontal;
 
+    if (this.softServe) {
+      if (!serving || s.t > this.softServe.swing.timestamp + SERVE_REVERSAL_S) {
+        return this.flush(s.t, serving);
+      }
+      const { pivot, swing, speed } = this.softServe;
+      const direction = Math.sign(swing.direction);
+      if ((s.x - pivot.x) * direction >= 0) {
+        this.softServe.pivot = s;
+      } else {
+        const elapsed = s.t - pivot.t;
+        if (elapsed + 1e-9 >= MIN_WINDOW_S) {
+          const reverseX = (s.x - pivot.x) / elapsed;
+          if (Math.abs(reverseX) > speed) {
+            const reversed = this.recognize(s.t, elapsed, reverseX, (s.y - pivot.y) / elapsed, true);
+            if (reversed) return this.commit(reversed);
+          }
+        }
+      }
+      return this.flush(s.t, serving);
+    }
+
     if (this.state === 'cooldown') {
       if (horizontal < RESET_SPEED && s.t - this.triggeredAt >= COOLDOWN_S) {
         this.state = 'idle';
@@ -97,6 +121,32 @@ export class PointerSwingDetector {
       return null;
     }
 
+    const swing = this.recognize(s.t, span, vx, vy, serving);
+    if (!swing) return null;
+    if (serving && horizontal < POINTER_POWER_BASE) {
+      this.softServe = { swing, speed: horizontal, pivot: s };
+      return null;
+    }
+    return this.commit(swing);
+  }
+
+  flush(now: number, serving: boolean, contactEnded = false): SwingEvent | null {
+    if (!serving) this.softServe = null;
+    const pending = this.softServe;
+    return pending && (contactEnded || now >= pending.swing.timestamp + SERVE_REVERSAL_S)
+      ? this.commit(pending.swing) : null;
+  }
+
+  private commit(swing: SwingEvent): SwingEvent {
+    this.softServe = null;
+    this.state = 'cooldown';
+    this.triggeredAt = swing.timestamp;
+    return swing;
+  }
+
+  private recognize(timestamp: number, span: number, vx: number, vy: number, serving: boolean): SwingEvent | null {
+    const horizontal = Math.abs(vx);
+    const trigger = serving ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER;
     // A return can trigger before the motion window fills. Use the same
     // minimum rise rate for a partial window without changing the brush slope.
     const minRise = serving ? MIN_RISE : MIN_RISE * Math.min(1, span / WINDOW_S);
@@ -104,20 +154,16 @@ export class PointerSwingDetector {
     const lateral = serving ? -vy <= horizontal * MAX_LOB_SLOPE &&
       vy <= Math.min(horizontal * MAX_DOWN_SERVE_SLOPE, horizontal + DOWN_SERVE_SPEED_ALLOWANCE) :
       horizontal > Math.abs(vy) || (shotType === 'lob' && -vy <= horizontal * MAX_LOB_SLOPE);
-    if (horizontal + 1e-9 >= trigger && lateral) {
-      this.state = 'cooldown';
-      this.triggeredAt = s.t;
-      return {
-        side: 'forehand', // placeholder — caller picks forehand/backhand
-        shotType,
-        // Map pointer speed onto the shoulder-widths/sec range resolveHit's
-        // power curve expects: 1.2 widths/s → 4, 3.7 widths/s → 12.
-        speed: MIN_SWING_SPEED + SWING_SPEED_RANGE * clamp((horizontal - POINTER_POWER_BASE) / POINTER_POWER_RANGE, 0, 1),
-        direction: clamp(vx / 4, -1, 1), // + = screen right = court +x
-        timestamp: s.t,
-      };
-    }
-    return null;
+    if (horizontal + 1e-9 < trigger || !lateral) return null;
+    return {
+      side: 'forehand', // placeholder — caller picks forehand/backhand
+      shotType,
+      // Map pointer speed onto the shoulder-widths/sec range resolveHit's
+      // power curve expects: 1.2 widths/s → 4, 3.7 widths/s → 12.
+      speed: MIN_SWING_SPEED + SWING_SPEED_RANGE * clamp((horizontal - POINTER_POWER_BASE) / POINTER_POWER_RANGE, 0, 1),
+      direction: clamp(vx / 4, -1, 1), // + = screen right = court +x
+      timestamp,
+    };
   }
 
   /** Strength for the meter, or 0 once the pointer has stopped moving. */

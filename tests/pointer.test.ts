@@ -4,6 +4,7 @@ import {
   POINTER_TRIGGER,
   type PointerSample,
 } from '../src/input/pointer';
+import { serveFlight, serveShot } from '../src/game/serve';
 
 const HZ = 120;
 
@@ -53,11 +54,33 @@ describe('PointerSwingDetector', () => {
     const swipe = (speed: number, dy = 0) => {
       const d = new PointerSwingDetector();
       d.update({ t: 0, x: 0, y: 0 }, serving);
-      return d.update({ t: 0.04, x: speed * 0.04, y: dy }, serving);
+      return d.update({ t: 0.04, x: speed * 0.04, y: dy }, serving) ?? d.flush(0.1, serving);
     };
     expect(swipe(threshold - 0.001)).toBeNull();
     expect(swipe(threshold)).toMatchObject({ direction: expect.any(Number) });
     expect(swipe(threshold, 0.2)).toBeNull();
+  });
+
+  it('uses the stronger reversal instead of the soft lead-in to a deuce serve', () => {
+    const detector = new PointerSwingDetector();
+    detector.update({ t: 0, x: 0.5, y: 0 }, true);
+    expect(detector.update({ t: 0.04, x: 0.528, y: 0 }, true)).toBeNull();
+    expect(detector.flush(0.065, true)).toBeNull();
+    const swing = detector.update({ t: 0.08, x: 0.395, y: 0 }, true)!;
+    expect(swing.direction).toBeLessThan(0);
+    expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
+    expect(detector.flush(0.15, true)).toBeNull();
+  });
+
+  it('commits a deliberate wrong-way soft serve once, even when the pointer stops', () => {
+    const detector = new PointerSwingDetector();
+    detector.update({ t: 0, x: 0.5, y: 0 }, true);
+    expect(detector.update({ t: 0.04, x: 0.528, y: 0 }, true)).toBeNull();
+    const swing = detector.flush(0.1, true)!;
+    expect(swing.timestamp).toBe(0.04);
+    expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)))
+      .toMatchObject({ fault: true, hitNet: false });
+    expect(detector.flush(0.11, true)).toBeNull();
   });
 
   it('fires once on a brisk rightward flick, direction > 0', () => {
