@@ -16,11 +16,10 @@ async function useLocalIce(page: Page) {
 }
 
 type OnlineState = WtState & { onlineStatus: string | null; onlinePath: string | null };
-const waitForLiveScore = (page: Page, score: { playerScore: number; cpuScore: number }, path?: 'direct' | 'relayed') => page.waitForFunction(
+const waitForLiveScore = (page: Page, score: { playerScore: number; cpuScore: number }, path: 'direct' | 'relayed') => page.waitForFunction(
   ({ playerScore, cpuScore, path }) => {
     const s = (window as unknown as { __wt: { state(): OnlineState } }).__wt.state();
-    return s.onlineStatus === 'open' && s.onlinePath !== null && (!path || s.onlinePath === path) &&
-      (s.phase === 'serving' || s.phase === 'rally') &&
+    return s.onlineStatus === 'open' && s.onlinePath === path && (s.phase === 'serving' || s.phase === 'rally') &&
       s.playerScore === playerScore && s.cpuScore === cpuScore &&
       document.querySelector<HTMLElement>('#overlay')?.style.display === 'none';
   },
@@ -61,18 +60,19 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
 
     const reconnect = Promise.withResolvers<void>();
     allowConnection = reconnect.promise;
-    await Promise.all([signaling!.server.close({ code: 4000 }), signaling!.page.close({ code: 4000 })]);
-    await Promise.all([host, guest].map((page) =>
-      expect(page.locator('#overlay-sub')).toHaveText('Opponent disconnected · reconnecting…'),
-    ));
+    const { server, page } = signaling!;
+    server.onClose(() => {});
+    await server.close({ code: 4000 });
+    await expect(host.locator('#overlay-sub')).toHaveText('Opponent disconnected · reconnecting…');
+    await page.close({ code: 4000 });
+    await expect(guest.locator('#overlay-sub')).toHaveText('Opponent disconnected · reconnecting…');
     const { playerScore, cpuScore } = await state(host);
     expect(playerScore + cpuScore).toBeGreaterThan(0);
     expect(await state(guest)).toMatchObject({ playerScore: cpuScore, cpuScore: playerScore });
 
-    const resumedPath = path === 'relayed' ? path : undefined;
     const resumed = Promise.all([
-      waitForLiveScore(host, { playerScore, cpuScore }, resumedPath),
-      waitForLiveScore(guest, { playerScore: cpuScore, cpuScore: playerScore }, resumedPath),
+      waitForLiveScore(host, { playerScore, cpuScore }, path),
+      waitForLiveScore(guest, { playerScore: cpuScore, cpuScore: playerScore }, path),
     ]);
     reconnect.resolve();
     await resumed;
