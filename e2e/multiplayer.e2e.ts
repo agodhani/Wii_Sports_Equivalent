@@ -1,5 +1,5 @@
 import { chromium, type Page } from '@playwright/test';
-import { GL_ARGS, expect, openGame, serveWhenReady, state, swingAtNextBall, swingServe, test, type WtState } from './helpers';
+import { GL_ARGS, SOFT_SERVE_DISTANCE, expect, openGame, serveWhenReady, state, swingAtNextBall, swingServe, test, type WtState } from './helpers';
 
 const awaitRally = (page: Page, rally: number) => page.waitForFunction(
   (n) => (window as unknown as { __wt?: { state(): { rally: number } } }).__wt?.state().rally === n,
@@ -38,7 +38,7 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     await guest.locator('#online-pointer').click();
     await expect(guest.locator('#score-serve')).toHaveText('You serve · Deuce court · First serve');
     await expect(host.locator('#score-serve')).toHaveText('Opponent serves · Deuce court · First serve');
-    await serveWhenReady(guest);
+    await serveWhenReady(guest, false, SOFT_SERVE_DISTANCE);
     const hostSwing = await swingAtNextBall(host);
     expect(hostSwing.timing).not.toBeNull();
     const [guestSwing] = await Promise.all([

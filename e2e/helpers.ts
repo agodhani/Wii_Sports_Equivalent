@@ -3,7 +3,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 export const BASE = 'http://localhost:5299';
 export const GL_ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 export const RECORDS_KEY = 'webcam-tennis:records:v1';
-export const WEAK_SERVE_DISTANCE = 0.107;
+export const SOFT_SERVE_DISTANCE = 0.062;
 
 export interface WtState {
   phase: string;
@@ -265,13 +265,13 @@ export async function swingServe(page: Page, fault = false, distance = 0.36, upw
   await page.waitForFunction(() => !(window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
 }
 
-export async function serveWhenReady(page: Page, fault = false): Promise<void> {
+export async function serveWhenReady(page: Page, fault = false, distance?: number): Promise<void> {
   await page.waitForFunction(() => (window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
-  await swingServe(page, fault);
+  await swingServe(page, fault, distance);
 }
 
 /** Ignore CPU serves and fault intentionally on both attempts at player serves. */
-export async function loseMatch(page: Page, finishIntoNet = false): Promise<void> {
+export async function loseMatch(page: Page): Promise<void> {
   for (;;) {
     await page.waitForFunction(() => {
       const { phase, serveReady } = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
@@ -279,9 +279,7 @@ export async function loseMatch(page: Page, finishIntoNet = false): Promise<void
     }, undefined, { timeout: 30_000, polling: 100 });
     const s = await state(page);
     if (s.phase === 'gameover') return;
-    const matchPoint = s.cpuGames === 5 && s.playerGames < 5 && s.cpuScore >= 3 && s.cpuScore > s.playerScore;
-    if (finishIntoNet && matchPoint && s.serveAttempt === 2) await swingServe(page, false, WEAK_SERVE_DISTANCE);
-    else await swingServe(page, true);
+    await swingServe(page, true);
   }
 }
 

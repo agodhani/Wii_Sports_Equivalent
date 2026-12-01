@@ -1,4 +1,4 @@
-import { test, expect, openGame, state, waitForPhase, swingAtNextBall, swingServe, isShown, hudFps, WEAK_SERVE_DISTANCE } from './helpers';
+import { test, expect, openGame, state, waitForPhase, swingAtNextBall, swingServe, isShown, hudFps, SOFT_SERVE_DISTANCE } from './helpers';
 
 const HIT_FLASHES = ['Perfect!', 'Early!', 'Late!'];
 const SERVE_READY_TIMEOUT = 30_000;
@@ -148,7 +148,7 @@ test('player swings to serve, gets two attempts, and changes court after a doubl
   expect(await flash.getAttribute('data-serve-shot-label')).toBeNull();
 });
 
-test('a weak serve into the net tells the player to swing faster', async ({ page }) => {
+test('a gentle, correctly aimed pointer serve clears the net and lights the meter', async ({ page }) => {
   await openGame(page);
   await page.click('#home-pointer');
   await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
@@ -160,24 +160,24 @@ test('a weak serve into the net tells the player to swing faster', async ({ page
     delete el.dataset.swingColor;
     const observer = new MutationObserver(() => {
       const { phase, server } = state();
-      if (phase !== 'serving' || server !== 'player') {
-        observer.disconnect();
-      } else if (Number.parseFloat(el.style.width) > 0) {
+      if (Number.parseFloat(el.style.width) > 0) {
         el.dataset.swingColor = el.style.backgroundColor;
+        observer.disconnect();
+      } else if (phase !== 'serving' || server !== 'player') {
         observer.disconnect();
       }
     });
     observer.observe(el, { attributes: true, attributeFilter: ['style'] });
   });
   await captureServeColor();
-  await swingServe(page, false, WEAK_SERVE_DISTANCE);
-  await expect(page.locator('#flash')).toHaveText('Fault — into the net. Swing faster.');
-  await expect(fill).toHaveAttribute('data-swing-color', 'rgb(255, 225, 77)');
+  await swingServe(page, false, SOFT_SERVE_DISTANCE);
+  await waitForPhase(page, 'rally');
+  await expect(fill).toHaveAttribute('data-swing-color', 'rgb(92, 230, 92)');
 
   await expect.poll(async () => (await state(page)).serveReady, { timeout: SERVE_READY_TIMEOUT }).toBe(true);
   await captureServeColor();
   await swingServe(page, true);
-  await expect(page.locator('#flash')).toHaveText('Double fault');
+  await expect(page.locator('#flash')).toHaveText('Fault');
   await expect(fill).toHaveAttribute('data-swing-color', 'rgb(92, 230, 92)');
 });
 

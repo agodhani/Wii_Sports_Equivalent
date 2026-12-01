@@ -275,8 +275,9 @@ describe('multiplayer singles', () => {
     }
   });
 
-  it('holds a missed guest shot through the latest valid input delivery, then awards a point', () => {
+  it.each([[false, 0.9], [true, 0.95]] as const)('holds a missed guest shot through the delivery window (pointer: %s)', (pointer, cutoff) => {
     const { host, first } = openingServe();
+    host.setPointer('guest', pointer);
     host.submit('host', { ...swing, shot: first.id, side: first.side }, first.at);
     host.advance(first.at + 0.02, hands);
     const guest = host.snapshot(first.at + 0.02).contact!;
@@ -285,12 +286,12 @@ describe('multiplayer singles', () => {
     host.advance(guest.at + 0.401, hands);
     const holding = host.snapshot(guest.at + 0.401);
     expect(holding).toMatchObject({ phase: 'rally', scores: { host: 0, guest: 0 } });
-    host.advance(guest.at + 0.899, hands);
-    expect(host.snapshot(guest.at + 0.899)).toMatchObject({
+    host.advance(guest.at + cutoff - 0.001, hands);
+    expect(host.snapshot(guest.at + cutoff - 0.001)).toMatchObject({
       phase: 'rally', scores: { host: 0, guest: 0 }, ball: holding.ball,
     });
-    host.advance(guest.at + 0.901, hands);
-    expect(host.snapshot(guest.at + 0.901)).toMatchObject({
+    host.advance(guest.at + cutoff + 0.001, hands);
+    expect(host.snapshot(guest.at + cutoff + 0.001)).toMatchObject({
       phase: 'serving', scores: { host: 1, guest: 0 }, ball: null,
     });
   });

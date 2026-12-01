@@ -54,6 +54,7 @@ export class SinglesSession {
   private remoteReady = false;
   private hand: Handedness = 'right';
   private remoteHand: Handedness = 'right';
+  private pointer = false;
   private timer = 0;
   private lastSent = -Infinity;
   private lastPing = -Infinity;
@@ -106,7 +107,7 @@ export class SinglesSession {
   }
 
   private sendReady(): void {
-    if (this.role === 'guest') this.transport.send({ type: 'ready', ready: this.ready, hand: this.hand });
+    if (this.role === 'guest') this.transport.send({ type: 'ready', ready: this.ready, hand: this.hand, pointer: this.pointer });
   }
 
   private receive(v: unknown): void {
@@ -116,6 +117,7 @@ export class SinglesSession {
       if (v.type === 'ready' && typeof v.ready === 'boolean' && (v.hand === 'right' || v.hand === 'left')) {
         this.remoteReady = v.ready;
         this.remoteHand = v.hand;
+        this.engine.setPointer('guest', v.pointer === true);
         this.engine.setPaused(!this.ready || !this.remoteReady, now);
       } else if ((isSwing(v) || isServe(v)) && this.status === 'open') {
         this.engine.submit('guest', v, now);
@@ -160,10 +162,12 @@ export class SinglesSession {
     if (contact.receiver === this.role) this.localContactAt = contact.at - this.shotClockOffset;
   }
 
-  tick(now: number, ready: boolean, hand: Handedness, swing: SwingEvent | null, autoSide: boolean): Snapshot | null {
-    if (this.ready !== ready || this.hand !== hand) {
+  tick(now: number, ready: boolean, hand: Handedness, swing: SwingEvent | null, pointer: boolean): Snapshot | null {
+    if (this.ready !== ready || this.hand !== hand || this.pointer !== pointer) {
       this.ready = ready;
       this.hand = hand;
+      this.pointer = pointer;
+      this.engine?.setPointer('host', pointer);
       this.sendReady();
     }
     if (this.engine) this.engine.setPaused(!ready || !this.remoteReady || this.status !== 'open', now);
@@ -183,7 +187,7 @@ export class SinglesSession {
           speed: swing.speed, direction: swing.direction,
         };
       } else if (contact?.receiver === this.role) {
-        input = swingInput(autoSide ? { ...swing, side: contact.side } : swing, contact, this.localContactAt);
+        input = swingInput(pointer ? { ...swing, side: contact.side } : swing, contact, this.localContactAt);
       }
       if (input) {
         if (this.engine) this.engine.submit('host', input, now);

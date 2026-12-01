@@ -1,6 +1,7 @@
 import type { SwingEvent, Side, ShotCommand } from '../types';
 
 export const CONTACT_WINDOW_S = 0.15;
+export const POINTER_CONTACT_WINDOW_S = 0.20;
 const MAX_TARGET_X = 3.5;
 
 export interface IncomingBall {
@@ -10,12 +11,12 @@ export interface IncomingBall {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-export function resolveHit(swing: SwingEvent, incoming: IncomingBall): ShotCommand | null {
+export function resolveHit(swing: SwingEvent, incoming: IncomingBall, window = CONTACT_WINDOW_S): ShotCommand | null {
   const dt = swing.timestamp - incoming.idealContactTime;
-  if (Math.abs(dt) > CONTACT_WINDOW_S + 1e-9) return null;
+  if (Math.abs(dt) > window + 1e-9) return null;
   if (swing.side !== incoming.ballSide) return null;
 
-  let targetX = (dt / CONTACT_WINDOW_S) * 3.0; // early (−dt) → left, late (+dt) → right
+  let targetX = (dt / window) * 3.0; // early (−dt) → left, late (+dt) → right
   targetX += swing.direction * 0.8;
   targetX = clamp(targetX, -MAX_TARGET_X, MAX_TARGET_X);
 

@@ -95,10 +95,11 @@ it('publishes the host’s actual match result and keeps it on both peers after 
 });
 
 it.each([
-  ['topspin', 1],
-  ['lob', 0],
-  ['slice', -1],
-] as const)('applies a guest %s on the host and publishes the resulting shot', (shotType, spin) => {
+  ['topspin', 1, 0],
+  ['lob', 0, 0],
+  ['slice', -1, 0],
+  ['topspin', 1, 0.18],
+] as const)('applies a guest %s (spin %s, offset %ss) on the host and publishes the resulting shot', (shotType, spin, offset) => {
   let now = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
   try {
@@ -121,12 +122,12 @@ it.each([
 
     const incoming = guest.snapshot!.contact!;
     expect(incoming.receiver).toBe('guest');
-    now = incoming.at;
+    now = incoming.at + offset;
     hostEvents.message({
       type: 'swing', shot: incoming.id, side: incoming.side, offset: 0, speed: 8, direction: 0, shotType: 'unknown',
     });
     guest.tick(now, true, 'right', {
-      side: incoming.side, speed: 8, direction: 0, timestamp: guest.localContactAt, shotType,
+      side: incoming.side, speed: 8, direction: 0, timestamp: guest.localContactAt + offset, shotType,
     }, true);
     now += 0.02;
     const returned = host.tick(now, true, 'right', null, true);

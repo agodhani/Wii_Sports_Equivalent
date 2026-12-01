@@ -1,5 +1,5 @@
 import { BALL_RADIUS, GRAVITY, RESTITUTION, launchBall, predictAtZ, stepBall, type BallState } from '../game/ball';
-import { CONTACT_WINDOW_S, resolveHit } from '../game/hit';
+import { CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, resolveHit } from '../game/hit';
 import { Match, type ServiceSide, type Winner } from '../game/match';
 import { serveFlight, servePosition, serveShot } from '../game/serve';
 import type { Handedness, ShotCommand, ShotType, Side, SwingEvent, Vec3 } from '../types';
@@ -51,9 +51,9 @@ const roleOf = (side: Winner): Role => side === 'player' ? 'host' : 'guest';
 const sign = (role: Role) => role === 'host' ? 1 : -1;
 export const inView = (v: Vec3, role: Role): Vec3 => ({ x: v.x * sign(role), y: v.y, z: v.z * sign(role) });
 
-export function returnShot(input: SwingInput, contact: Contact): ShotCommand | null {
+export function returnShot(input: SwingInput, contact: Contact, window = CONTACT_WINDOW_S): ShotCommand | null {
   if (input.shot !== contact.id) return null;
-  const shot = resolveHit({ ...input, timestamp: input.offset }, { ballSide: contact.side, idealContactTime: 0 });
+  const shot = resolveHit({ ...input, timestamp: input.offset }, { ballSide: contact.side, idealContactTime: 0 }, window);
   return shot && {
     ...shot,
     targetX: shot.targetX * sign(contact.receiver),
@@ -94,6 +94,7 @@ export class Singles {
   private now: number;
   private bounced = false;
   private reachedPlane = false;
+  private pointer = { host: false, guest: false };
 
   constructor(now: number) {
     this.now = now;
@@ -101,6 +102,14 @@ export class Singles {
     this.pausedAt = now;
     this.match.start();
     this.match.calibrated();
+  }
+
+  setPointer(role: Role, pointer: boolean): void {
+    this.pointer[role] = pointer;
+  }
+
+  private contactWindow(role: Role): number {
+    return this.pointer[role] ? POINTER_CONTACT_WINDOW_S : CONTACT_WINDOW_S;
   }
 
   setPaused(paused: boolean, now: number): void {
@@ -129,7 +138,7 @@ export class Singles {
       const shot = serveShot(server, side, {
         side: 'forehand', shotType: 'flat', timestamp: swingAt, speed: input.speed,
         direction: sign(role) * input.direction,
-      });
+      }, 0, this.pointer[role]);
       const flight = serveFlight(server, side, shot);
       const bounce = flight.fault ? null : {
         pos: { ...servePosition(flight.ball, flight.duration), y: BALL_RADIUS },
@@ -146,10 +155,10 @@ export class Singles {
     if (role === 'guest') {
       const swingAt = contact.at + input.offset;
       if (now < swingAt - LOCAL_DELIVERY_GRACE || now > swingAt + GUEST_DELIVERY_GRACE) return;
-    } else if (Math.abs(now - contact.at) > CONTACT_WINDOW_S + LOCAL_DELIVERY_GRACE) {
+    } else if (Math.abs(now - contact.at) > this.contactWindow(role) + LOCAL_DELIVERY_GRACE) {
       return;
     }
-    this.pending = returnShot(input, contact);
+    this.pending = returnShot(input, contact, this.contactWindow(role));
   }
 
   advance(now: number, hands: Record<Role, Handedness>): void {
@@ -211,7 +220,7 @@ export class Singles {
         const next = other(receiver);
         this.rally++;
         this.launch(from, this.pending, next, now, hands[next]);
-      } else if (this.reachedPlane && now >= this.contact.at + CONTACT_WINDOW_S +
+      } else if (this.reachedPlane && now >= this.contact.at + this.contactWindow(receiver) +
           (receiver === 'guest' ? GUEST_DELIVERY_GRACE : LOCAL_DELIVERY_GRACE)) {
         this.point(other(receiver), now);
       }

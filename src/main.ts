@@ -1,11 +1,11 @@
 import { startCamera } from './camera';
 import { PoseTracker } from './tracking/pose';
 import { SwingDetector, TRIGGER_SCORE } from './swing/detector';
-import { PointerSwingDetector, POINTER_TRIGGER, pointerStrengthForSwingSpeed } from './input/pointer';
+import { PointerSwingDetector, POINTER_TRIGGER, POINTER_SERVE_TRIGGER } from './input/pointer';
 import { Match, type ServiceSide, type Winner } from './game/match';
 import { BALL_RADIUS, GRAVITY, RESTITUTION, stepBall, timeToReachZ, launchBall, predictAtZ, type BallState } from './game/ball';
-import { COURT_HALF_W, netClearingServeSpeed, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
-import { resolveHit, CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
+import { COURT_HALF_W, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
+import { resolveHit, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
 import { timingCue } from './game/timing';
 import { newStats, summarize } from './game/stats';
 import { loadRecords, saveRecords, applyResult, type Records } from './game/records';
@@ -34,7 +34,6 @@ import type {
 const PLAYER_Z = 11;
 const SHOT_LABELS = { topspin: 'Topspin', lob: 'Lob', slice: 'Slice' };
 const SHOT_HINT = 'Sideways for flat · brush up for topspin · lift steeply for lob · swing down for slice';
-const POINTER_SERVE_THRESHOLD = pointerStrengthForSwingSpeed(netClearingServeSpeed());
 
 // Calibration: how vigorously the playing hand must wave to start the match.
 // Measured as average wrist speed in shoulder-widths/sec, so it is independent
@@ -361,7 +360,7 @@ async function main() {
     if (position) scene.setBall(position);
     scene.setBallVisible(!!position);
     scene.setTimingCue(contact && !frozen ? {
-      pos: inView(contact.pos, room.role), ...timingCue(now, room.localContactAt),
+      pos: inView(contact.pos, room.role), ...timingCue(now, room.localContactAt, contactWindow()),
     } : null);
     if (!frozen) {
       const ballOnRight = (contact?.side === 'forehand') ===
@@ -372,6 +371,14 @@ async function main() {
       scene.setPlayerX(playerX);
       scene.setCpuX(position && !contact && (!state.serve || state.server === opponent) ? position.x * 0.9 : 0);
     }
+  }
+
+  function contactWindow() {
+    return inputMode === 'pointer' ? POINTER_CONTACT_WINDOW_S : CONTACT_WINDOW_S;
+  }
+
+  function isPlayerServing() {
+    return online ? online.canServe : match.phase === 'serving' && match.server === 'player';
   }
 
   function pointerSample(e: PointerEvent) {
@@ -395,13 +402,14 @@ async function main() {
     // Coalesced events recover the sub-frame motion Chrome batches per frame —
     // the difference between a 120 Hz and a 60 Hz swing measurement.
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    const serving = isPlayerServing();
     for (const ev of events.length ? events : [e]) {
       const sample = pointerSample(ev);
       pointerPos = {
         x: sample.x,
         y: ev.clientY / window.innerHeight,
       };
-      const swing = pointerDetector.update(sample);
+      const swing = pointerDetector.update(sample, serving);
       if (swing) pendingPointerSwing = swing;
     }
   });
@@ -644,7 +652,7 @@ async function main() {
       }
       const playerServing = match.server === 'player';
       if (playerServing && (!swing || swing.timestamp < serveAt)) return;
-      const shot = serveShot(match.server, match.serviceSide, playerServing ? swing : null, Math.random() - 0.5);
+      const shot = serveShot(match.server, match.serviceSide, playerServing ? swing : null, Math.random() - 0.5, inputMode === 'pointer');
       delivery = { ...serveFlight(match.server, match.serviceSide, shot), startedAt: now };
       if (!delivery.fault) {
         trackFlight(delivery.ball, now, shot.targetX);
@@ -661,7 +669,7 @@ async function main() {
     scene.setBall(pos);
     if (elapsed < delivery.duration) {
       if (incoming && incomingContact) {
-        scene.setTimingCue({ pos: incomingContact, ...timingCue(now, incoming.idealContactTime) });
+        scene.setTimingCue({ pos: incomingContact, ...timingCue(now, incoming.idealContactTime, contactWindow()) });
       }
       return;
     }
@@ -754,16 +762,15 @@ async function main() {
     } else {
       scene.setArmVisible(false);
     }
-    const playerServing = online ? online.canServe : match.phase === 'serving' && match.server === 'player';
+    const playerServing = isPlayerServing();
     if (match.phase === 'menu' || match.phase === 'gameover' || online?.snapshot?.phase === 'gameover') {
       hud.hideSwingMeter();
     } else if (inputMode === 'pointer') {
-      const strength = playerServing && pendingPointerSwing
-        ? pointerStrengthForSwingSpeed(pendingPointerSwing.speed)
-        : pointerDetector.strengthAt(now);
+      const strength = Math.max(pointerDetector.strengthAt(now),
+        playerServing && pendingPointerSwing ? POINTER_SERVE_TRIGGER : 0);
       hud.setSwingMeter(
         strength,
-        playerServing ? POINTER_SERVE_THRESHOLD : POINTER_TRIGGER,
+        playerServing ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER,
         playerServing && (servePromptPending || delivery) ? false : undefined,
       );
     } else if (detector) {
@@ -895,7 +902,7 @@ async function main() {
         // player swing? (only a ball on its way to the player can be hit)
         if (match.phase === 'rally' && incoming) {
           if (swing) {
-            const shot = resolveHit(swing, incoming);
+            const shot = resolveHit(swing, incoming, contactWindow());
             if (shot) {
               const off = Math.abs(swing.timestamp - incoming.idealContactTime);
               stats.swings++;
@@ -926,7 +933,7 @@ async function main() {
         if (incoming && !pendingShot && ball.vel.z > 0 && incomingContact) {
           scene.setTimingCue({
             pos: incomingContact,
-            ...timingCue(now, incoming.idealContactTime),
+            ...timingCue(now, incoming.idealContactTime, contactWindow()),
           });
         } else {
           scene.setTimingCue(null);
@@ -945,7 +952,7 @@ async function main() {
             if (pendingPerfect) stats.perfects++;
             stats.longestRally = Math.max(stats.longestRally, rally);
             launch({ x: ball.pos.x, y: Math.max(ball.pos.y, 0.8), z: ball.pos.z }, pendingShot, now);
-          } else if (incoming && now <= incoming.idealContactTime + CONTACT_WINDOW_S) {
+          } else if (incoming && now <= incoming.idealContactTime + contactWindow()) {
             // grace: swing may still arrive this window — keep flying briefly
           } else {
             // missed

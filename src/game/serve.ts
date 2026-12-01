@@ -21,10 +21,11 @@ export function serveContact(server: Winner, side: ServiceSide): Vec3 {
 }
 
 export function serveShot(
-  server: Winner, side: ServiceSide, swing: SwingEvent | null, cpuAim = 0,
+  server: Winner, side: ServiceSide, swing: SwingEvent | null, cpuAim = 0, pointer = false,
 ): ShotCommand {
   const box = serviceBoxX(server, side);
-  const power = swing ? Math.min(1, Math.max(0, (swing.speed - MIN_SWING_SPEED) / SWING_SPEED_RANGE)) : 0.8;
+  const speed = swing && pointer ? Math.max(swing.speed, POINTER_SERVE_MIN_SPEED) : swing?.speed;
+  const power = speed === undefined ? 0.8 : Math.min(1, Math.max(0, (speed - MIN_SWING_SPEED) / SWING_SPEED_RANGE));
   const depth = Math.min(0.5 + 17 * power, 3.8 + 2 * power);
   const landingWidth = (SERVE_WIDE_RETURN_X + SERVICE_OFFSET) *
     (SERVE_Z + depth) / (SERVE_Z - CPU_STRIKE_Z) - SERVICE_OFFSET;
@@ -66,3 +67,5 @@ export function netClearingServeSpeed(): number {
   }
   return above;
 }
+
+const POINTER_SERVE_MIN_SPEED = netClearingServeSpeed();

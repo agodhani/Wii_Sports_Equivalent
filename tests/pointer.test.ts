@@ -30,6 +30,17 @@ const horizontal = (x0: number, x1: number) => (p: number) => ({
 });
 
 describe('PointerSwingDetector', () => {
+  it.each([[false, 0.9], [true, 0.65]] as const)('uses the right speed boundary (serving: %s)', (serving, threshold) => {
+    const swipe = (speed: number, dy = 0) => {
+      const d = new PointerSwingDetector();
+      d.update({ t: 0, x: 0, y: 0 }, serving);
+      return d.update({ t: 0.04, x: speed * 0.04, y: dy }, serving);
+    };
+    expect(swipe(threshold - 0.001)).toBeNull();
+    expect(swipe(threshold)).toMatchObject({ direction: expect.any(Number) });
+    expect(swipe(threshold, 0.2)).toBeNull();
+  });
+
   it('fires once on a brisk rightward flick, direction > 0', () => {
     const d = new PointerSwingDetector();
     // 0.3 widths in 0.1s = 3 viewport-widths/sec

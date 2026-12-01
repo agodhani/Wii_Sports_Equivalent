@@ -22,22 +22,20 @@ export interface PointerSample {
   y: number;
 }
 
-export const POINTER_TRIGGER = 1.2; // horizontal speed, viewport-widths/sec
+export const POINTER_TRIGGER = 0.9; // horizontal speed, viewport-widths/sec
+export const POINTER_SERVE_TRIGGER = 0.65;
 const WINDOW_S = 0.08;              // measurement window
 const MIN_WINDOW_S = 0.03;          // need at least this much span to measure
 const MIN_RISE = 0.012;             // viewport widths
 const MAX_LOB_SLOPE = 2.5;
 const RESET_SPEED = 0.4;
 const COOLDOWN_S = 0.25;
+const POINTER_POWER_BASE = 1.2;
 const POINTER_POWER_RANGE = 2.5;
 const MIN_SWING_SPEED = 4;
 const SWING_SPEED_RANGE = 8;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-export function pointerStrengthForSwingSpeed(speed: number): number {
-  return POINTER_TRIGGER + POINTER_POWER_RANGE * (speed - MIN_SWING_SPEED) / SWING_SPEED_RANGE;
-}
 
 export class PointerSwingDetector {
   private state: 'idle' | 'cooldown' = 'idle';
@@ -59,14 +57,15 @@ export class PointerSwingDetector {
     this.history.push(s);
   }
 
-  update(s: PointerSample): SwingEvent | null {
+  update(s: PointerSample, serving = false): SwingEvent | null {
+    const trigger = serving ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER;
     const previous = this.history[this.history.length - 1];
     let sparseStart: PointerSample | undefined;
     if (previous && s.t - previous.t > WINDOW_S) {
       this.history = [];
       this.strength = 0;
       const speed = Math.abs(s.x - previous.x) / (s.t - previous.t);
-      if (speed >= POINTER_TRIGGER) {
+      if (speed + 1e-9 >= trigger) {
         sparseStart = previous;
       } else if (speed < RESET_SPEED && s.t - this.triggeredAt >= COOLDOWN_S) {
         this.state = 'idle';
@@ -97,19 +96,17 @@ export class PointerSwingDetector {
     }
 
     const shotType = classifyShot(horizontal * span, -vy * span, MIN_RISE);
-    // A lob can be steeper than a sideways flick, but still needs lateral intent.
-    if (
-      horizontal >= POINTER_TRIGGER &&
-      (horizontal > Math.abs(vy) || (shotType === 'lob' && -vy <= horizontal * MAX_LOB_SLOPE))
-    ) {
+    const lateral = serving ? Math.abs(vy) <= horizontal * MAX_LOB_SLOPE :
+      horizontal > Math.abs(vy) || (shotType === 'lob' && -vy <= horizontal * MAX_LOB_SLOPE);
+    if (horizontal + 1e-9 >= trigger && lateral) {
       this.state = 'cooldown';
       this.triggeredAt = s.t;
       return {
         side: 'forehand', // placeholder — caller picks forehand/backhand
         shotType,
         // Map pointer speed onto the shoulder-widths/sec range resolveHit's
-        // power curve expects: trigger threshold → 4, ~3.7 widths/s → 12.
-        speed: MIN_SWING_SPEED + SWING_SPEED_RANGE * clamp((horizontal - POINTER_TRIGGER) / POINTER_POWER_RANGE, 0, 1),
+        // power curve expects: 1.2 widths/s → 4, 3.7 widths/s → 12.
+        speed: MIN_SWING_SPEED + SWING_SPEED_RANGE * clamp((horizontal - POINTER_POWER_BASE) / POINTER_POWER_RANGE, 0, 1),
         direction: clamp(vx / 4, -1, 1), // + = screen right = court +x
         timestamp: s.t,
       };
