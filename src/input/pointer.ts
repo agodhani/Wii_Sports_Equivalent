@@ -28,6 +28,8 @@ const WINDOW_S = 0.08;              // measurement window
 const MIN_WINDOW_S = 0.03;          // need at least this much span to measure
 const MIN_RISE = 0.012;             // viewport widths
 const MAX_LOB_SLOPE = 2.5;
+const MAX_DOWN_SERVE_SLOPE = 2;
+const DOWN_SERVE_SPEED_ALLOWANCE = 1;
 const RESET_SPEED = 0.4;
 const COOLDOWN_S = 0.25;
 const POINTER_POWER_BASE = 1.2;
@@ -99,7 +101,8 @@ export class PointerSwingDetector {
     // minimum rise rate for a partial window without changing the brush slope.
     const minRise = serving ? MIN_RISE : MIN_RISE * Math.min(1, span / WINDOW_S);
     const shotType = classifyShot(horizontal * span, -vy * span, minRise);
-    const lateral = serving ? Math.abs(vy) <= horizontal * MAX_LOB_SLOPE :
+    const lateral = serving ? -vy <= horizontal * MAX_LOB_SLOPE &&
+      vy <= Math.min(horizontal * MAX_DOWN_SERVE_SLOPE, horizontal + DOWN_SERVE_SPEED_ALLOWANCE) :
       horizontal > Math.abs(vy) || (shotType === 'lob' && -vy <= horizontal * MAX_LOB_SLOPE);
     if (horizontal + 1e-9 >= trigger && lateral) {
       this.state = 'cooldown';

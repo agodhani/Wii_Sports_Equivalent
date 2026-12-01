@@ -38,6 +38,17 @@ describe('PointerSwingDetector', () => {
       .toMatchObject({ timestamp: 10.030 });
   });
 
+  it('rejects a steep downward serve but permits the same lift or a diagonal slice', () => {
+    const serve = (slope: number) => {
+      const detector = new PointerSwingDetector();
+      detector.update({ t: 0, x: 0, y: 0 }, true);
+      return detector.update({ t: 0.04, x: -0.06, y: slope * 0.06 }, true);
+    };
+    expect(serve(Math.sqrt(3))).toBeNull();
+    expect(serve(-Math.sqrt(3))).toMatchObject({ shotType: 'lob' });
+    expect(serve(0.55)).toMatchObject({ shotType: 'slice' });
+  });
+
   it.each([[false, 0.9], [true, 0.65]] as const)('uses the right speed boundary (serving: %s)', (serving, threshold) => {
     const swipe = (speed: number, dy = 0) => {
       const d = new PointerSwingDetector();
