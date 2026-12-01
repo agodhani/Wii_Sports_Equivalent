@@ -73,6 +73,14 @@ describe('PointerSwingDetector', () => {
     expect(detector.flush(0.15, true)).toBeNull();
   });
 
+  it('keeps a valid soft serve instead of selecting a stronger segment that ended before the prompt', () => {
+    const detector = new PointerSwingDetector();
+    detector.beginContact({ t: 0, x: 0.5, y: 0 });
+    expect(detector.update({ t: 0.03, x: 0.4733, y: 0 })).toBeNull();
+    expect(detector.update({ t: 0.06, x: 0.458, y: 0 }, true, 0.045)).toBeNull();
+    expect(detector.flush(0.15, true, false, 0.045)?.timestamp).toBe(0.06);
+  });
+
   it('commits a deliberate wrong-way soft serve once, even when the pointer stops', () => {
     const detector = new PointerSwingDetector();
     detector.update({ t: 0, x: 0.5, y: 0 }, true);

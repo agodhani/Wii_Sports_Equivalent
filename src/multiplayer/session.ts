@@ -142,6 +142,7 @@ export class SinglesSession {
 
   get snapshot() { return this.sync.snapshot; }
   get path() { return this.transport.path; }
+  get serveAvailableAt() { return this.localServeAt; }
   get canServe() {
     const state = this.snapshot;
     return this.status === 'open' && !!state?.serve && !state.paused && state.server === this.role;

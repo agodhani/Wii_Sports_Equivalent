@@ -65,9 +65,9 @@ export class PointerSwingDetector {
     this.history.push(s);
   }
 
-  update(s: PointerSample, serving = false): SwingEvent | null {
+  update(s: PointerSample, serving = false, serveAt = -Infinity): SwingEvent | null {
     if (serving) this.flatReturn = null;
-    else this.softServe = null;
+    if (!serving || (this.softServe && this.softServe.swing.timestamp < serveAt)) this.softServe = null;
     const trigger = serving ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER;
     const previous = this.history[this.history.length - 1];
     let sparseStart: PointerSample | undefined;
@@ -98,6 +98,7 @@ export class PointerSwingDetector {
     const horizontal = Math.abs(vx);
     this.strength = horizontal;
 
+    if (serving && s.t < serveAt) return null;
     if (this.softServe) {
       if (s.t <= this.softServe.deadline) this.measureServeSegments(s);
       return this.flush(s.t, serving);
@@ -126,7 +127,9 @@ export class PointerSwingDetector {
     if (!swing) return null;
     if (serving && horizontal < POINTER_POWER_BASE) {
       this.softServe = { swing, speed: horizontal, deadline: s.t + SOFT_SERVE_BUFFER_S };
-      for (const end of this.history) this.measureServeSegments(end);
+      for (const end of this.history) {
+        if (end.t >= serveAt) this.measureServeSegments(end);
+      }
       return null;
     }
     if (!serving && swing.shotType === 'flat' && span < WINDOW_S) {
@@ -136,9 +139,9 @@ export class PointerSwingDetector {
     return this.commit(swing);
   }
 
-  flush(now: number, serving: boolean, contactEnded = false): SwingEvent | null {
+  flush(now: number, serving: boolean, contactEnded = false, serveAt = -Infinity): SwingEvent | null {
     if (serving) this.flatReturn = null;
-    if (!serving) this.softServe = null;
+    if (!serving || (this.softServe && this.softServe.swing.timestamp < serveAt)) this.softServe = null;
     if (this.softServe && (contactEnded || now >= this.softServe.deadline)) {
       return this.commit(this.softServe.swing);
     }

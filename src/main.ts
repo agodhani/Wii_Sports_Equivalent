@@ -395,7 +395,9 @@ async function main() {
       if (type === 'pointerdown') pointerDetector.beginContact(pointerSample(e));
       else {
         if (type === 'pointerup') {
-          pendingPointerSwing ??= pointerDetector.flush(e.timeStamp / 1000, isPlayerServing(), true);
+          pendingPointerSwing ??= pointerDetector.flush(
+            e.timeStamp / 1000, isPlayerServing(), true, online?.serveAvailableAt ?? serveAt,
+          );
         }
         pointerDetector.reset();
       }
@@ -414,7 +416,7 @@ async function main() {
         x: sample.x,
         y: ev.clientY / window.innerHeight,
       };
-      const swing = pointerDetector.update(sample, serving);
+      const swing = pointerDetector.update(sample, serving, online?.serveAvailableAt ?? serveAt);
       if (swing) pendingPointerSwing = swing;
     }
   });
@@ -768,7 +770,9 @@ async function main() {
       scene.setArmVisible(false);
     }
     const playerServing = isPlayerServing();
-    if (inputMode === 'pointer') pendingPointerSwing ??= pointerDetector.flush(now, playerServing);
+    if (inputMode === 'pointer') {
+      pendingPointerSwing ??= pointerDetector.flush(now, playerServing, false, online?.serveAvailableAt ?? serveAt);
+    }
     if (match.phase === 'menu' || match.phase === 'gameover' || online?.snapshot?.phase === 'gameover') {
       hud.hideSwingMeter();
     } else if (inputMode === 'pointer') {
