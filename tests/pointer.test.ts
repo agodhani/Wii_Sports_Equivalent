@@ -81,6 +81,17 @@ describe('PointerSwingDetector', () => {
     expect(detector.flush(0.15, true, false, 0.045)?.timestamp).toBe(0.06);
   });
 
+  it('recognizes the reversal when a coarse pointer sample crosses the serve prompt', () => {
+    const detector = new PointerSwingDetector();
+    detector.beginContact({ t: 0, x: 0.5, y: 0 });
+    expect(detector.update({ t: 0.03, x: 0.5267, y: 0 })).toBeNull();
+    const cue = 0.05;
+    expect(detector.update({ t: 0.109, x: 0.4564, y: 0 }, true, cue)).toBeNull();
+    const swing = detector.flush(0.2, true, false, cue);
+    expect(swing).toMatchObject({ timestamp: 0.109, direction: expect.closeTo(-0.0703 / 0.079 / 4, 8) });
+    expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', swing, 0, true)).fault).toBe(false);
+  });
+
   it('commits a deliberate wrong-way soft serve once, even when the pointer stops', () => {
     const detector = new PointerSwingDetector();
     detector.update({ t: 0, x: 0.5, y: 0 }, true);

@@ -123,10 +123,19 @@ export class PointerSwingDetector {
       return null;
     }
 
-    const swing = this.recognize(s.t, span, vx, vy, serving);
+    let swing = this.recognize(s.t, span, vx, vy, serving);
+    let speed = horizontal;
+    if (!swing && serving && previous && previous.t < serveAt) {
+      const spanAcrossCue = s.t - previous.t;
+      if (spanAcrossCue + 1e-9 >= MIN_WINDOW_S) {
+        const acrossCueVx = (s.x - previous.x) / spanAcrossCue;
+        swing = this.recognize(s.t, spanAcrossCue, acrossCueVx, (s.y - previous.y) / spanAcrossCue, true);
+        speed = Math.abs(acrossCueVx);
+      }
+    }
     if (!swing) return null;
-    if (serving && horizontal < POINTER_POWER_BASE) {
-      this.softServe = { swing, speed: horizontal, deadline: s.t + SOFT_SERVE_BUFFER_S };
+    if (serving && speed < POINTER_POWER_BASE) {
+      this.softServe = { swing, speed, deadline: s.t + SOFT_SERVE_BUFFER_S };
       for (const end of this.history) {
         if (end.t >= serveAt) this.measureServeSegments(end);
       }
