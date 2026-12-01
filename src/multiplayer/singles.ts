@@ -132,8 +132,11 @@ export class Singles {
       const server = this.match.server;
       if (!serve || role !== roleOf(server) || input.attempt !== serve.id || input.offset < 0) return;
       const swingAt = serve.at + input.offset;
-      if (now < swingAt - LOCAL_DELIVERY_GRACE ||
-          now > swingAt + (role === 'guest' ? GUEST_DELIVERY_GRACE : LOCAL_DELIVERY_GRACE)) return;
+      if (now < swingAt - LOCAL_DELIVERY_GRACE) return;
+      // A local pointer serve has no contact deadline or network delivery.
+      const deliveryGrace = role === 'guest' ? GUEST_DELIVERY_GRACE :
+        this.pointer.host ? Infinity : LOCAL_DELIVERY_GRACE;
+      if (now > swingAt + deliveryGrace) return;
       const side = this.match.serviceSide;
       const shot = serveShot(server, side, {
         side: 'forehand', shotType: 'flat', timestamp: swingAt, speed: input.speed,

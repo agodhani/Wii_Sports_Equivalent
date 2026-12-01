@@ -47,11 +47,21 @@ test('players trade pointer returns and score using the signaling relay', async 
 
 test('a live direct match keeps its score and resumes on the relay if its data channel closes', async ({ page: host }) => {
   await host.addInitScript(() => {
-    const w = window as unknown as { closeTennisChannel(): void };
     window.RTCPeerConnection = class extends RTCPeerConnection {
       createDataChannel(...args: Parameters<RTCPeerConnection['createDataChannel']>) {
         const channel = super.createDataChannel(...args);
-        w.closeTennisChannel = () => channel.close();
+        channel.send = new Proxy(channel.send, {
+          apply(send, receiver, [data]) {
+            if (typeof data === 'string') {
+              const message = JSON.parse(data);
+              if (message.type === 'state' && message.state.rally === 1) {
+                channel.close();
+                return;
+              }
+            }
+            Reflect.apply(send, receiver, [data]);
+          },
+        });
         return channel;
       }
     };
@@ -82,18 +92,15 @@ test('a live direct match keeps its score and resumes on the relay if its data c
     );
     await Promise.all([pathAndScore(host, 'direct', 0, 1), pathAndScore(guest, 'direct', 1, 0)]);
     await serveWhenReady(guest);
-    expect((await swingAtNextBall(host)).timing).not.toBeNull();
-    await host.evaluate(async () => {
-      const w = window as unknown as {
-        __wt: { state(): { rally: number } };
-        closeTennisChannel(): void;
-      };
-      while (w.__wt.state().rally !== 1) await new Promise(requestAnimationFrame);
-      w.closeTennisChannel();
-    });
-    await Promise.all([pathAndScore(host, 'relayed', 0, 1), pathAndScore(guest, 'relayed', 1, 0)]);
+    const [hostSwing, guestSwing] = await Promise.all([
+      swingAtNextBall(host),
+      swingAtNextBall(guest, null, -1, 0, false, 'relayed'),
+      pathAndScore(host, 'relayed', 0, 1),
+      pathAndScore(guest, 'relayed', 1, 0),
+    ]);
 
-    expect((await swingAtNextBall(guest, null, -1)).timing).not.toBeNull();
+    expect(hostSwing.timing).not.toBeNull();
+    expect(guestSwing.timing).not.toBeNull();
     await Promise.all([waitForRally(host), waitForRally(guest)]);
     await Promise.all([pathAndScore(host, 'relayed', 0, 2), pathAndScore(guest, 'relayed', 2, 0)]);
   } finally {

@@ -137,6 +137,29 @@ describe('multiplayer singles', () => {
     expect(returnShot({ ...swing, shot: 0 }, contact)).toBeNull();
   });
 
+  it('accepts a current host pointer serve after a delayed frame', () => {
+    const match = new Singles(0);
+    match.setPaused(false, 0);
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      const now = attempt * 3;
+      match.advance(now, hands);
+      match.submit('guest', serveInput(match.snapshot(now), true), now);
+      match.advance(now + 1.1, hands);
+    }
+    match.setPointer('host', true);
+    match.advance(27, hands);
+    const ready = match.snapshot(27);
+    expect(ready.server).toBe('host');
+    const input = { ...serveInput(ready), offset: 0.23 };
+    match.submit('host', { ...input, attempt: input.attempt - 1 }, 27.55);
+    expect(match.snapshot(27.55).serve).toEqual(ready.serve);
+    match.submit('host', input, 27.55);
+    match.advance(27.55, hands);
+    expect(match.snapshot(27.55)).toMatchObject({
+      serve: null, phase: 'rally', contact: { receiver: 'guest' },
+    });
+  });
+
   it('publishes a full-power host serve cue early enough for a relayed guest to return it', () => {
     const host = new Singles(0);
     const guest = new StateSync();

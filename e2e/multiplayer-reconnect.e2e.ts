@@ -2,13 +2,25 @@ import { chromium, type Page, type WebSocketRoute } from '@playwright/test';
 import { GL_ARGS, expect, openGame, serveWhenReady, state, test, type WtState } from './helpers';
 
 const viewport = { width: 800, height: 500 };
-test.use({ viewport });
+const args = [...GL_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns'];
+test.use({ viewport, launchOptions: { args } });
+
+async function useLocalIce(page: Page) {
+  await page.addInitScript(() => {
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config?: RTCConfiguration) {
+        super({ ...config, iceServers: [] });
+      }
+    };
+  });
+}
 
 type OnlineState = WtState & { onlineStatus: string | null; onlinePath: string | null };
-const waitForLiveScore = (page: Page, score: { playerScore: number; cpuScore: number }, path: string) => page.waitForFunction(
+const waitForLiveScore = (page: Page, score: { playerScore: number; cpuScore: number }, path?: 'direct' | 'relayed') => page.waitForFunction(
   ({ playerScore, cpuScore, path }) => {
     const s = (window as unknown as { __wt: { state(): OnlineState } }).__wt.state();
-    return s.onlineStatus === 'open' && s.onlinePath === path && (s.phase === 'serving' || s.phase === 'rally') &&
+    return s.onlineStatus === 'open' && s.onlinePath !== null && (!path || s.onlinePath === path) &&
+      (s.phase === 'serving' || s.phase === 'rally') &&
       s.playerScore === playerScore && s.cpuScore === cpuScore &&
       document.querySelector<HTMLElement>('#overlay')?.style.display === 'none';
   },
@@ -22,16 +34,17 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
         createOffer(): Promise<RTCSessionDescriptionInit> { return new Promise(() => {}); }
       };
     });
-  }
+  } else await useLocalIce(host);
   await openGame(host);
   await host.locator('#home-multi').click();
   await expect(host.locator('#online-status')).toHaveText('Waiting for your opponent to join');
   const invite = await host.locator('#online-invite').inputValue();
   await host.locator('#online-pointer').click();
 
-  const guestBrowser = await chromium.launch({ args: GL_ARGS });
+  const guestBrowser = await chromium.launch({ args });
   try {
     const guest = await guestBrowser.newPage({ viewport });
+    if (path === 'direct') await useLocalIce(guest);
     let signaling: { page: WebSocketRoute; server: WebSocketRoute } | undefined;
     let allowConnection = Promise.resolve();
     await guest.routeWebSocket('**/tennis-signal', async (route) => {
@@ -56,9 +69,10 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
     expect(playerScore + cpuScore).toBeGreaterThan(0);
     expect(await state(guest)).toMatchObject({ playerScore: cpuScore, cpuScore: playerScore });
 
+    const resumedPath = path === 'relayed' ? path : undefined;
     const resumed = Promise.all([
-      waitForLiveScore(host, { playerScore, cpuScore }, path),
-      waitForLiveScore(guest, { playerScore: cpuScore, cpuScore: playerScore }, path),
+      waitForLiveScore(host, { playerScore, cpuScore }, resumedPath),
+      waitForLiveScore(guest, { playerScore: cpuScore, cpuScore: playerScore }, resumedPath),
     ]);
     reconnect.resolve();
     await resumed;

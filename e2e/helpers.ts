@@ -117,6 +117,7 @@ export async function swingAtNextBall(
   dir = 1,
   upwardSlope = 0,
   touch = false,
+  onlinePath?: 'relayed',
 ): Promise<{
   flash: string | null;
   visibleFlash: string | null;
@@ -133,13 +134,15 @@ export async function swingAtNextBall(
   // samples keep their source timestamps even if the batch is delivered late,
   // like coalesced motion. The real detector and contact still run in the game.
   return page.evaluate(
-    async ({ prevIdeal, dir, upwardSlope, touch }) => {
+    async ({ prevIdeal, dir, upwardSlope, touch, onlinePath }) => {
       const LEAD_S = 0.06;
       const DUR_S = 0.08;
       const SPIN_S = 0.4;
       const nowS = () => performance.now() / 1000;
       const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-      const read = () => (window as unknown as { __wt: { state(): WtState } }).__wt.state();
+      const read = () => (window as unknown as {
+        __wt: { state(): WtState & { onlinePath: string | null } };
+      }).__wt.state();
       const deadline = nowS() + 15;
       let ideal: number | null = null;
       let rally = 0;
@@ -147,6 +150,7 @@ export async function swingAtNextBall(
         const s = read();
         if (
           s.phase === 'rally' &&
+          (!onlinePath || s.onlinePath === onlinePath) &&
           s.idealContactTime !== null &&
           s.idealContactTime > s.now + LEAD_S &&
           s.idealContactTime !== prevIdeal
@@ -233,7 +237,7 @@ export async function swingAtNextBall(
         contact: s.rally > rally,
       };
     },
-    { prevIdeal, dir, upwardSlope, touch },
+    { prevIdeal, dir, upwardSlope, touch, onlinePath },
   );
 }
 
