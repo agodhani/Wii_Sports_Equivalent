@@ -3,7 +3,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 export const BASE = 'http://localhost:5299';
 export const GL_ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 export const RECORDS_KEY = 'webcam-tennis:records:v1';
-export const WEAK_SERVE_DISTANCE = 0.107;
+export const SOFT_SERVE_DISTANCE = 0.062;
 
 export interface WtState {
   phase: string;
@@ -100,11 +100,10 @@ export interface FlickTiming {
 }
 
 /**
- * Wait for a fresh ball incoming to the player, then flick horizontally so the
+ * Wait for a fresh ball incoming to the player, then flick so the
  * pointer-swing detector fires ~at idealContactTime. Returns the flash text
- * shown right after (null if the ball never came) plus the flick's measured
- * timing for failure messages. Pass the previous returned `ideal` to keep
- * swinging at successive balls.
+ * at contact and when it was visibly announced, whether the racket connected,
+ * and the flick's measured timing for failure messages.
  *
  * The flick runs inside the page, positioned by the page's own clock and
  * dispatched to the game's real pointermove listener. Driving it with
@@ -116,73 +115,132 @@ export async function swingAtNextBall(
   page: Page,
   prevIdeal: number | null = null,
   dir = 1,
-): Promise<{ flash: string | null; ideal: number | null; timing: FlickTiming | null }> {
-  let ideal: number | null = null;
-  const t0 = Date.now();
-  while (Date.now() - t0 < 15_000) {
-    const s = await state(page);
-    if (
-      s.phase === 'rally' &&
-      s.idealContactTime !== null &&
-      s.idealContactTime > s.now &&
-      s.idealContactTime !== prevIdeal
-    ) {
-      ideal = s.idealContactTime;
-      break;
-    }
-    await page.waitForTimeout(12);
-  }
-  if (ideal === null) return { flash: null, ideal: null, timing: null };
-
-  const timing = await flick(page, dir, ideal);
-  await page.waitForTimeout(400);
-  const flash = await page.$eval('#flash', (e) => e.textContent).catch(() => null);
-  return { flash, ideal, timing };
-}
-
-async function flick(page: Page, dir: number, ideal: number | null = null, distance = 0.36): Promise<FlickTiming> {
+  upwardSlope = 0,
+  touch = false,
+  onlinePath?: 'relayed',
+  flatStart = false,
+): Promise<{
+  flash: string | null;
+  visibleFlash: string | null;
+  ideal: number | null;
+  timing: FlickTiming | null;
+  contact: boolean;
+}> {
   // A 0.36-viewport flick over 80 ms (~4.5 widths/s, well past the 1.2
   // trigger) starting 60 ms before ideal: the detector trips ~30 ms in, which
   // lands inside the ±50 ms Perfect band.
   //
   // Frame-rate independent: on CI the software-rendered game runs at ~9 fps,
-  // so timers fire a whole ~110 ms frame late. Sleep only until SPIN_S before
-  // the flick, then busy-wait and dispatch synchronously so no frame can run
-  // in between. The game judges swings by event timestamp, and it consumes
-  // the swing before checking contact in its next frame, so briefly blocking
-  // the main thread doesn't change the outcome.
+  // The renderer can stall past the intended start. These synthetic pointer
+  // samples keep their source timestamps even if the batch is delivered late,
+  // like coalesced motion. The real detector and contact still run in the game.
   return page.evaluate(
-    async ({ ideal, dir, distance }) => {
+    async ({ prevIdeal, dir, upwardSlope, touch, onlinePath, flatStart }) => {
       const LEAD_S = 0.06;
       const DUR_S = 0.08;
       const SPIN_S = 0.4;
       const nowS = () => performance.now() / 1000;
-      const start = ideal === null ? nowS() : ideal - LEAD_S;
-      while (nowS() < start - SPIN_S) await new Promise((r) => setTimeout(r, 4));
+      const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const read = () => (window as unknown as {
+        __wt: { state(): WtState & { onlinePath: string | null } };
+      }).__wt.state();
+      const deadline = nowS() + 15;
+      let ideal: number | null = null;
+      let rally = 0;
+      while (nowS() < deadline) {
+        const s = read();
+        if (
+          s.phase === 'rally' &&
+          (!onlinePath || s.onlinePath === onlinePath) &&
+          s.idealContactTime !== null &&
+          s.idealContactTime > s.now + LEAD_S &&
+          s.idealContactTime !== prevIdeal
+        ) {
+          ideal = s.idealContactTime;
+          rally = s.rally;
+          break;
+        }
+        await nextFrame();
+      }
+      if (ideal === null) return { flash: null, visibleFlash: null, ideal, timing: null, contact: false };
+
+      const flashEl = document.querySelector('#flash');
+      const previousFlash = flashEl?.firstChild;
+      const readVisibleFlash = () => {
+        if (!flashEl || flashEl.firstChild === previousFlash) return null;
+        const style = getComputedStyle(flashEl);
+        return style.display !== 'none' && style.visibility === 'visible' && Number(style.opacity) > 0
+          ? flashEl.textContent
+          : null;
+      };
+      let visibleFlash: string | null = null;
+      const flashObserver = new MutationObserver(() => {
+        visibleFlash ??= readVisibleFlash();
+      });
+      if (flashEl) flashObserver.observe(flashEl, { childList: true, attributes: true, attributeFilter: ['style'] });
+
+      const start = ideal - LEAD_S;
+      while (nowS() < start - SPIN_S) await nextFrame();
       while (nowS() < start) { /* spin: a frame here would make the flick late */ }
       const t0 = performance.now();
       let events = 0;
-      let lastDispatch = -Infinity;
-      for (;;) {
-        const now = performance.now();
-        const k = Math.min(1, (now - t0) / 1000 / DUR_S);
-        if (now - lastDispatch >= 8 || k >= 1) {
-          const fx = 0.5 + dir * distance * (k - 0.5);
-          window.dispatchEvent(
-            new PointerEvent('pointermove', { clientX: fx * innerWidth, clientY: innerHeight / 2 }),
-          );
-          events++;
-          lastDispatch = now;
+      const dispatch = (type: string, k: number, offset: number, pointerId = 1) => {
+        const fx = dir > 0 ? 0.32 + 0.36 * k : 0.68 - 0.36 * k;
+        const progress = flatStart ? Math.max(0, k - 0.42) : k - 0.5;
+        const y = innerHeight / 2 - upwardSlope * 0.36 * innerWidth * progress;
+        const event = new PointerEvent(type, {
+          clientX: fx * innerWidth,
+          clientY: y,
+          pointerType: touch ? 'touch' : 'mouse',
+          pointerId,
+          isPrimary: pointerId === 1,
+        });
+        Object.defineProperty(event, 'timeStamp', { value: (start + offset) * 1000 });
+        window.dispatchEvent(event);
+        events++;
+      };
+      if (touch) {
+        dispatch('pointerdown', 0, 0);
+        dispatch('pointerdown', 1.4, 0.004, 2);
+        dispatch('pointermove', -0.5, 0.035, 2);
+        dispatch('pointermove', 0.5, 0.04);
+        dispatch('pointerup', 1.4, 0.043, 2);
+        dispatch('pointermove', 1, 0.055);
+        dispatch('pointerup', 1, 0.056);
+      } else if (flatStart) {
+        for (const offset of [0, 0.02, 0.032, 0.05, 0.08]) {
+          while (performance.now() < t0 + offset * 1000) { /* keep the samples in one browser task */ }
+          dispatch('pointermove', offset / DUR_S, offset);
         }
-        if (k >= 1) break;
+      } else {
+        for (let i = 0; i <= 10; i++) {
+          const k = i / 10;
+          const offset = k * DUR_S;
+          while (performance.now() < t0 + offset * 1000) { /* keep the samples in one browser task */ }
+          dispatch('pointermove', k, offset);
+        }
       }
-      return {
-        startOffsetMs: ideal === null ? 0 : Math.round(t0 - ideal * 1000),
+      const timing = {
+        startOffsetMs: Math.round(t0 - ideal * 1000),
         durationMs: Math.round(performance.now() - t0),
         events,
       };
+      const contactDeadline = nowS() + 15;
+      let s = read();
+      while (s.idealContactTime === ideal && s.rally === rally && nowS() < contactDeadline) {
+        await nextFrame();
+        s = read();
+      }
+      flashObserver.disconnect();
+      return {
+        flash: flashEl?.textContent ?? null,
+        visibleFlash: visibleFlash ?? readVisibleFlash(),
+        ideal,
+        timing,
+        contact: s.rally > rally,
+      };
     },
-    { ideal, dir, distance },
+    { prevIdeal, dir, upwardSlope, touch, onlinePath, flatStart },
   );
 }
 
@@ -191,15 +249,32 @@ export const hudFps = (page: Page): Promise<string | null> =>
   page.$eval('#fps', (e) => e.textContent).catch(() => null);
 
 /** Flick through the real pointer input; aim into the box unless testing a fault. */
-export async function swingServe(page: Page, fault = false, distance?: number): Promise<void> {
+export async function swingServe(page: Page, fault = false, distance = 0.36, upwardSlope = 0): Promise<void> {
   const s = await state(page);
   const target = (s.playerScore + s.cpuScore) % 2 === 0 ? -1 : 1;
-  await flick(page, fault ? -target : target, null, distance);
+  await page.evaluate(({ dir, distance, upwardSlope }) => {
+    const t0 = performance.now();
+    for (let offset = 0; offset <= 80; offset += 8) {
+      while (performance.now() < t0 + offset) { /* keep the samples in one browser task */ }
+      const k = offset / 80;
+      const event = new PointerEvent('pointermove', {
+        clientX: (0.5 + dir * distance * (k - 0.5)) * innerWidth,
+        clientY: innerHeight / 2 + upwardSlope * distance * innerWidth * (0.5 - k),
+      });
+      Object.defineProperty(event, 'timeStamp', { value: t0 + offset });
+      window.dispatchEvent(event);
+    }
+  }, { dir: fault ? -target : target, distance, upwardSlope });
   await page.waitForFunction(() => !(window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
 }
 
+export async function serveWhenReady(page: Page, fault = false, distance?: number): Promise<void> {
+  await page.waitForFunction(() => (window as unknown as { __wt: { state(): WtState } }).__wt.state().serveReady);
+  await swingServe(page, fault, distance);
+}
+
 /** Ignore CPU serves and fault intentionally on both attempts at player serves. */
-export async function loseMatch(page: Page, finishIntoNet = false): Promise<void> {
+export async function loseMatch(page: Page): Promise<void> {
   for (;;) {
     await page.waitForFunction(() => {
       const { phase, serveReady } = (window as unknown as { __wt: { state(): WtState } }).__wt.state();
@@ -207,9 +282,7 @@ export async function loseMatch(page: Page, finishIntoNet = false): Promise<void
     }, undefined, { timeout: 30_000, polling: 100 });
     const s = await state(page);
     if (s.phase === 'gameover') return;
-    const matchPoint = s.cpuGames === 5 && s.playerGames < 5 && s.cpuScore >= 3 && s.cpuScore > s.playerScore;
-    if (finishIntoNet && matchPoint && s.serveAttempt === 2) await swingServe(page, false, WEAK_SERVE_DISTANCE);
-    else await swingServe(page, true);
+    await swingServe(page, true);
   }
 }
 

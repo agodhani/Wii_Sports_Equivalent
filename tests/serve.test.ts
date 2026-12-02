@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { timeToReachZ } from '../src/game/ball';
 import { CPU_STRIKE_Z, cpuReturn } from '../src/game/cpu';
 import { netClearingServeSpeed, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from '../src/game/serve';
-import { PointerSwingDetector, POINTER_TRIGGER, pointerStrengthForSwingSpeed } from '../src/input/pointer';
+import { PointerSwingDetector } from '../src/input/pointer';
 
 describe('serving', () => {
   it.each([
@@ -30,7 +30,7 @@ describe('serving', () => {
   });
 
   it('allows the swing direction to aim in or fault across the center line', () => {
-    const swing = { side: 'forehand', speed: 12, direction: 1, timestamp: 0 } as const;
+    const swing = { side: 'forehand', speed: 12, direction: 1, timestamp: 0, shotType: 'flat' } as const;
     const inside = serveShot('player', 'ad', swing);
     const outside = serveShot('player', 'deuce', swing);
     expect(serveFlight('player', 'ad', inside).fault).toBe(false);
@@ -41,7 +41,7 @@ describe('serving', () => {
     ['deuce', 0.5],
     ['ad', -0.5],
   ] as const)('aims a moderate swipe in its actual direction on the %s court', (side, direction) => {
-    const shot = serveShot('player', side, { side: 'forehand', speed: 8, direction, timestamp: 0 });
+    const shot = serveShot('player', side, { side: 'forehand', speed: 8, direction, timestamp: 0, shotType: 'flat' });
     expect(Math.sign(shot.targetX)).toBe(Math.sign(direction));
     expect(serveFlight('player', side, shot).fault).toBe(true);
   });
@@ -49,7 +49,7 @@ describe('serving', () => {
   it('faults a weak but recognized swipe into the net before its otherwise legal landing', () => {
     const pointer = new PointerSwingDetector();
     pointer.update({ t: 0, x: 0.6, y: 0.5 });
-    const swing = pointer.update({ t: 0.04, x: 0.55, y: 0.5 });
+    const swing = pointer.update({ t: 0.04, x: 0.55, y: 0.5 }) ?? pointer.flush(0.07, false);
     expect(swing).not.toBeNull();
     const shot = serveShot('player', 'deuce', swing);
     const flight = serveFlight('player', 'deuce', shot);
@@ -58,20 +58,39 @@ describe('serving', () => {
     expect(flight.duration).toBeLessThan(shot.flightTime);
   });
 
-  it('marks net clearance, rather than swing recognition, on the pointer strength scale', () => {
-    const threshold = pointerStrengthForSwingSpeed(netClearingServeSpeed());
-    const swing = (strength: number) => {
+  it.each([['topspin', 0.55], ['lob', 1.35], ['slice', -0.55]] as const)(
+    'keeps a %s swipe a normal serve, not a rally shot',
+    (shotType, slope) => {
       const pointer = new PointerSwingDetector();
-      pointer.update({ t: 0, x: 0.6, y: 0.5 });
-      return pointer.update({ t: 0.04, x: 0.6 - strength * 0.04, y: 0.5 });
-    };
-    expect(threshold - 0.001).toBeGreaterThan(POINTER_TRIGGER);
-    const below = swing(threshold - 0.001);
-    const above = swing(threshold + 0.001);
-    expect(below).not.toBeNull();
-    expect(above).not.toBeNull();
+      pointer.beginContact({ t: 0, x: 0.6, y: 0.5 });
+      const swing = pointer.update({ t: 0.04, x: 0.44, y: 0.5 - 0.16 * slope })!;
+      expect(swing?.shotType).toBe(shotType);
+      const shot = serveShot('player', 'deuce', swing);
+      expect(shot).toEqual(serveShot('player', 'deuce', { ...swing, shotType: 'flat' }));
+      const { fault, ball } = serveFlight('player', 'deuce', shot);
+      expect(fault).toBe(false);
+      expect(ball.spin ?? 0).toBe(0);
+    },
+  );
+
+  it('keeps the camera net-clearance boundary', () => {
+    const threshold = netClearingServeSpeed();
+    const below = { side: 'forehand', direction: -1, shotType: 'flat', timestamp: 0, speed: threshold - 0.001 } as const;
+    const above = { ...below, speed: threshold + 0.001 };
     expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', below)).hitNet).toBe(true);
     expect(serveFlight('player', 'deuce', serveShot('player', 'deuce', above)).hitNet).toBe(false);
+  });
+
+  it.each([
+    ['player', 'deuce', -1],
+    ['player', 'ad', 1],
+    ['cpu', 'deuce', 1],
+    ['cpu', 'ad', -1],
+  ] as const)('assists a soft %s %s serve without correcting wrong-way aim', (server, side, direction) => {
+    const swing = { side: 'forehand', shotType: 'flat', timestamp: 0, speed: 4, direction: direction * 0.65 / 4 } as const;
+    expect(serveFlight(server, side, serveShot(server, side, swing, 0, true))).toMatchObject({ fault: false });
+    const wrong = serveShot(server, side, { ...swing, direction: -swing.direction }, 0, true);
+    expect(serveFlight(server, side, wrong)).toMatchObject({ fault: true, hitNet: false });
   });
 
   it.each([
@@ -79,7 +98,7 @@ describe('serving', () => {
     ['ad', 1, 12],
     ['ad', 1, 7],
   ] as const)('keeps a wide %s serve (direction %s, speed %s) returnable on Hard but not Easy', (side, direction, speed) => {
-    const shot = serveShot('player', side, { side: 'forehand', speed, direction, timestamp: 0 });
+    const shot = serveShot('player', side, { side: 'forehand', speed, direction, timestamp: 0, shotType: 'flat' });
     const flight = serveFlight('player', side, shot);
     expect(flight.fault).toBe(false);
     const atStrike = timeToReachZ(flight.ball, CPU_STRIKE_Z)!;

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { timingCue, CUE_LEAD_S } from '../src/game/timing';
+import { resolveHit } from '../src/game/hit';
 
 describe('timingCue', () => {
   const ideal = 10;
@@ -29,5 +30,14 @@ describe('timingCue', () => {
     const cue = timingCue(ideal + 0.2, ideal);
     expect(cue.phase).toBe('late');
     expect(cue.closeness).toBe(1);
+  });
+
+  it.each([-1, 1])('agrees with hit acceptance at edge %s of the pointer window', (direction) => {
+    const incoming = { idealContactTime: 4, ballSide: 'forehand' } as const;
+    const edge = 4 + direction * 0.2;
+    expect(timingCue(edge, 4, 0.2).phase).toBe('window');
+    expect(resolveHit({ timestamp: edge, side: 'forehand', direction, speed: 4, shotType: 'flat' }, incoming, 0.2))
+      .not.toBeNull();
+    expect(timingCue(4 + direction * 0.201, 4, 0.2).phase).toBe(direction < 0 ? 'approach' : 'late');
   });
 });

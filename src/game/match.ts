@@ -6,6 +6,14 @@ export type ServiceSide = 'deuce' | 'ad';
 const POINTS = [0, 15, 30, 40];
 const other = (w: Winner): Winner => w === 'player' ? 'cpu' : 'player';
 
+export function pointLabel(you: number, opponent: number, tiebreak: boolean, opponentLabel: string): string {
+  if (tiebreak) return `${you} — ${opponent}`;
+  if (you >= 3 && opponent >= 3) {
+    return you === opponent ? 'Deuce' : you > opponent ? 'Adv You' : `Adv ${opponentLabel}`;
+  }
+  return `${POINTS[you]} — ${POINTS[opponent]}`;
+}
+
 export class Match {
   phase: MatchPhase = 'menu';
   playerScore = 0;
@@ -30,12 +38,7 @@ export class Match {
   }
 
   get pointLabel(): string {
-    const { playerScore: you, cpuScore: cpu } = this;
-    if (this.tiebreak) return `${you} — ${cpu}`;
-    if (you >= 3 && cpu >= 3) {
-      return you === cpu ? 'Deuce' : you > cpu ? 'Adv You' : 'Adv CPU';
-    }
-    return `${POINTS[you]} — ${POINTS[cpu]}`;
+    return pointLabel(this.playerScore, this.cpuScore, this.tiebreak, 'CPU');
   }
 
   private expect(phase: MatchPhase, action: string): void {

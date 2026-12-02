@@ -1,11 +1,11 @@
 import { startCamera } from './camera';
 import { PoseTracker } from './tracking/pose';
 import { SwingDetector, TRIGGER_SCORE } from './swing/detector';
-import { PointerSwingDetector, POINTER_TRIGGER, pointerStrengthForSwingSpeed } from './input/pointer';
-import { Match, type Winner } from './game/match';
+import { PointerSwingDetector, POINTER_TRIGGER, POINTER_SERVE_TRIGGER } from './input/pointer';
+import { Match, type ServiceSide, type Winner } from './game/match';
 import { BALL_RADIUS, GRAVITY, RESTITUTION, stepBall, timeToReachZ, launchBall, predictAtZ, type BallState } from './game/ball';
-import { COURT_HALF_W, netClearingServeSpeed, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
-import { resolveHit, CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
+import { COURT_HALF_W, serveContact, serveFlight, servePosition, serveShot, serviceBoxX } from './game/serve';
+import { resolveHit, awaitingReturn, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from './game/hit';
 import { timingCue } from './game/timing';
 import { newStats, summarize } from './game/stats';
 import { loadRecords, saveRecords, applyResult, type Records } from './game/records';
@@ -18,6 +18,9 @@ import { cpuReturn, CPU_STRIKE_Z, CPU_Z } from './game/cpu';
 import { Scene } from './render/scene';
 import { Hud } from './render/hud';
 import { Sfx } from './audio/sfx';
+import { SinglesSession } from './multiplayer/session';
+import { inView, matchSide, other, type Fault } from './multiplayer/singles';
+import type { Role } from './multiplayer/transport';
 import type {
   CpuDifficulty,
   Handedness,
@@ -29,7 +32,8 @@ import type {
 } from './types';
 
 const PLAYER_Z = 11;
-const POINTER_SERVE_THRESHOLD = pointerStrengthForSwingSpeed(netClearingServeSpeed());
+const SHOT_LABELS = { topspin: 'Topspin', lob: 'Lob', slice: 'Slice' };
+const SHOT_HINT = 'Sideways for flat · brush up for topspin · lift steeply for lob · swing down for slice';
 
 // Calibration: how vigorously the playing hand must wave to start the match.
 // Measured as average wrist speed in shoulder-widths/sec, so it is independent
@@ -120,6 +124,12 @@ async function main() {
   let reportOpen = false;
   let confettiUntil = 0;
   let confettiNext = 0;
+  let online: SinglesSession | null = null;
+  let onlineNotice = '';
+  let onlineRally = 0;
+  let onlineFault: Fault | null = null;
+  let onlineLobby = true;
+  let loadingOnlineCamera = false;
 
   // calibration state
   let visibleSince: number | null = null;
@@ -132,6 +142,11 @@ async function main() {
     onPointer: (d: CpuDifficulty) => startPointerMode(d),
     // the challenge CTA goes straight to pointer mode — instant, no camera
     onChallenge: () => challenge && startPointerMode(challenge.cpu),
+    onMultiplayer: () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(5));
+      const code = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+      startOnline(code, 'host');
+    },
   };
   hud.showHome(homeHandlers, challenge);
 
@@ -142,6 +157,7 @@ async function main() {
   /** Leave the menu: stop the demo rally and put the camera back in play framing. */
   function leaveMenu() {
     demo = null;
+    hintCleared = false;
     playerX = 0;
     scene.setPlayerX(0);
     scene.setBallVisible(false);
@@ -155,6 +171,13 @@ async function main() {
   });
 
   async function startCameraMode(d: CpuDifficulty) {
+    const room = online;
+    if (room) {
+      if (loadingOnlineCamera || inputMode) return;
+      loadingOnlineCamera = true;
+      onlineLobby = false;
+      hud.hideOnlineLobby();
+    }
     sfx.unlock(); // the Play click is the user gesture browsers require for audio
     difficulty = d;
     stats = newStats();
@@ -166,6 +189,8 @@ async function main() {
       // a second run (Change mode → camera again) reuses the live stream
       if (!video.srcObject) await startCamera(video);
     } catch (e) {
+      if (online !== room) return;
+      loadingOnlineCamera = false;
       hud.showOverlay(
         'Camera unavailable',
         e instanceof Error && e.message === 'camera-denied'
@@ -175,10 +200,13 @@ async function main() {
       );
       return;
     }
+    if (online !== room) return;
     hud.showOverlay('Loading motion tracking…', 'First load can take a few seconds');
     try {
       tracker = await loadTracker();
     } catch {
+      if (online !== room) return;
+      loadingOnlineCamera = false;
       hud.showOverlay(
         'Could not load motion tracking',
         'Check your connection, or play without a camera.',
@@ -186,6 +214,8 @@ async function main() {
       );
       return;
     }
+    if (online !== room) return;
+    loadingOnlineCamera = false;
     inputMode = 'camera';
     leaveMenu();
     // clean calibration slate — a previous run leaves these primed
@@ -201,6 +231,7 @@ async function main() {
   }
 
   function startPointerMode(d: CpuDifficulty) {
+    if (online && (loadingOnlineCamera || inputMode)) return;
     sfx.unlock();
     difficulty = d;
     stats = newStats();
@@ -209,24 +240,183 @@ async function main() {
     hud.hideOverlay();
     match.start();
     match.calibrated(); // pointer input needs no calibration
-    beginServe(performance.now() / 1000);
+    if (!online) beginServe(performance.now() / 1000);
+    else {
+      if (online.status !== 'open') {
+        onlineLobby = true;
+        hud.showWaitingOnlineLobby();
+      }
+      hud.setHint(null);
+    }
+  }
+
+  function startOnline(code: string, role: Role) {
+    if (online) return;
+    try {
+      online = new SinglesSession(code, role, finishOnline);
+    } catch {
+      hud.toast('Multiplayer needs a secure connection and a browser with WebSocket support.');
+      return;
+    }
+    onlineLobby = true;
+    onlineNotice = '';
+    onlineRally = 0;
+    onlineFault = null;
+    hud.setOnlineScore(null, role);
+    const invite = role === 'host' ? `${location.origin}${location.pathname}?room=${code}` : null;
+    hud.showOnlineLobby(code, invite, {
+      camera: () => { void startCameraMode(difficulty); },
+      pointer: () => startPointerMode(difficulty),
+      leave: () => finishOnline(),
+    });
+  }
+
+  function finishOnline(reason?: string) {
+    online?.close();
+    online = null;
+    loadingOnlineCamera = false;
+    hud.closeOnlineLobby();
+    hud.hidePreview();
+    hud.clearFlash();
+    hud.setHint(null);
+    scene.setTimingCue(null);
+    const url = new URL(location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      history.replaceState(null, '', url);
+    }
+    onChangeMode();
+    if (reason) hud.toast(reason);
+  }
+
+  function stepOnline(room: SinglesSession, now: number, dt: number, frame: PoseFrame | null, lost: boolean) {
+    hud.setOnlinePath(room.path);
+    const ready = match.phase === 'serving' && !lost;
+    const swing = !ready ? null : inputMode === 'pointer' ? pendingPointerSwing :
+      frame && detector ? detector.update(frame) : null;
+    pendingPointerSwing = null;
+    const state = room.tick(now, ready, inputMode === 'pointer' ? 'right' : handedness, swing, inputMode === 'pointer');
+    if (onlineLobby) {
+      const notice = room.status === 'open' ? 'Connected · choose how to play' :
+        room.status === 'waiting' ? 'Waiting for your opponent to join' :
+        room.status === 'lost' ? 'Opponent disconnected · reconnecting…' : 'Connecting…';
+      if (notice !== onlineNotice) {
+        onlineNotice = notice;
+        hud.setOnlineLobbyStatus(notice);
+      }
+      if (!inputMode || room.status !== 'open') return;
+      onlineLobby = false;
+      onlineNotice = '';
+      hud.hideOnlineLobby();
+    }
+    if (!inputMode || match.phase === 'calibration') return;
+
+    const opponent = other(room.role);
+    const notice = state?.phase === 'gameover' ? (state.winner === room.role ? 'You win!' : 'Opponent wins') :
+      room.status === 'lost' ? 'Opponent disconnected · reconnecting…' :
+      room.status !== 'open' ? 'Waiting for your opponent to join' :
+      lost ? 'Step back into frame to continue' :
+      !state || state.paused ? 'Waiting for both players to be ready' : '';
+    if (notice !== onlineNotice) {
+      onlineNotice = notice;
+      if (state?.phase === 'gameover') {
+        hud.showOverlay(notice, `${state.games[room.role]} — ${state.games[opponent]}`, {
+          label: 'Back to home', onClick: () => finishOnline(),
+        });
+      } else if (notice) {
+        hud.showOverlay('Paused', notice);
+      } else {
+        hud.hideOverlay();
+      }
+    }
+    if (!state) return;
+    hud.setOnlineScore(state, room.role);
+    hud.setHint(notice ? null : room.canServe ? playerServeHint(state.serviceSide) :
+      state.phase === 'rally' ? SHOT_HINT : null);
+    if (state.fault !== onlineFault) {
+      onlineFault = state.fault;
+      if (onlineFault) hud.flash(onlineFault === 'fault' ? 'Fault' : 'Double fault', 'bad');
+    }
+    if (state.rally !== onlineRally) {
+      if (state.rally > onlineRally) {
+        sfx.hit(0.5);
+        const shotLabel = state.shotType && state.shotType !== 'flat' ? SHOT_LABELS[state.shotType] : null;
+        if (state.contact?.receiver !== room.role) hud.flash(shotLabel ? `${shotLabel}!` : 'Nice return!', 'good');
+        else {
+          scene.cpuSwing();
+          if (shotLabel) hud.flash(`Opponent: ${shotLabel}`);
+        }
+      }
+      onlineRally = state.rally;
+      hud.setRally(onlineRally);
+    }
+    const contact = state.contact?.receiver === room.role ? state.contact : null;
+    const ball = state.ball;
+    const frozen = state.paused || room.status !== 'open';
+    const extra = frozen || !state.contact ? 0 :
+      Math.max(0, Math.min(0.1, room.hostTime(now) - state.at, state.contact.at - state.at));
+    const position = ball ? inView(extra > 0 ? stepBall(ball, extra).pos : ball.pos, room.role) :
+      state.serve ? inView(serveContact(matchSide(state.server), state.serviceSide), room.role) : null;
+    if (position) scene.setBall(position);
+    scene.setBallVisible(!!position);
+    scene.setTimingCue(contact && !frozen ? {
+      pos: inView(contact.pos, room.role), ...timingCue(now, room.localContactAt, contactWindow()),
+    } : null);
+    if (!frozen) {
+      const ballOnRight = (contact?.side === 'forehand') ===
+        ((inputMode === 'pointer' ? 'right' : handedness) === 'right');
+      const target = state.serve && state.server === room.role ? position!.x :
+        contact && position ? position.x + (ballOnRight ? -BALL_SIDE_OFFSET : BALL_SIDE_OFFSET) : 0;
+      playerX += (target - playerX) * (1 - Math.pow(0.92, dt * 60));
+      scene.setPlayerX(playerX);
+      scene.setCpuX(position && !contact && (!state.serve || state.server === opponent) ? position.x * 0.9 : 0);
+    }
+  }
+
+  function contactWindow() {
+    return inputMode === 'pointer' ? POINTER_CONTACT_WINDOW_S : CONTACT_WINDOW_S;
+  }
+
+  function isPlayerServing() {
+    return online ? online.canServe : match.phase === 'serving' && match.server === 'player';
+  }
+
+  function pointerSample(e: PointerEvent) {
+    return {
+      t: e.timeStamp / 1000, // same clock as performance.now()
+      x: e.clientX / window.innerWidth,
+      y: e.clientY / window.innerWidth,
+    };
+  }
+
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
+    window.addEventListener(type, (e) => {
+      if (inputMode !== 'pointer' || e.pointerType !== 'touch' || !e.isPrimary) return;
+      if (type === 'pointerdown') pointerDetector.beginContact(pointerSample(e));
+      else {
+        if (type === 'pointerup') {
+          pendingPointerSwing ??= pointerDetector.flush(
+            e.timeStamp / 1000, isPlayerServing(), true, online?.serveAvailableAt ?? serveAt,
+          );
+        }
+        pointerDetector.reset();
+      }
+    });
   }
 
   window.addEventListener('pointermove', (e) => {
-    if (inputMode !== 'pointer') return;
+    if (inputMode !== 'pointer' || (e.pointerType === 'touch' && !e.isPrimary)) return;
     // Coalesced events recover the sub-frame motion Chrome batches per frame —
     // the difference between a 120 Hz and a 60 Hz swing measurement.
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    const serving = isPlayerServing();
     for (const ev of events.length ? events : [e]) {
+      const sample = pointerSample(ev);
       pointerPos = {
-        x: ev.clientX / window.innerWidth,
+        x: sample.x,
         y: ev.clientY / window.innerHeight,
       };
-      const swing = pointerDetector.update({
-        t: ev.timeStamp / 1000, // same clock as performance.now()
-        x: pointerPos.x,
-        y: pointerPos.y,
-      });
+      const swing = pointerDetector.update(sample, serving, online?.serveAvailableAt ?? serveAt);
       if (swing) pendingPointerSwing = swing;
     }
   });
@@ -281,13 +471,11 @@ async function main() {
     servePromptPending = playerServing && match.serveAttempt === 2;
     hud.setHint(playerServing
       ? servePromptPending ? null : playerServeHint()
-      : inputMode === 'pointer' && !hintCleared
-        ? 'Swipe sideways across the screen as the ball reaches you'
-        : null);
+      : hintCleared ? null : SHOT_HINT);
   }
 
-  function playerServeHint(): string {
-    const aim = serviceBoxX('player', match.serviceSide) > 0 ? 'right' : 'left';
+  function playerServeHint(side: ServiceSide = match.serviceSide): string {
+    const aim = serviceBoxX('player', side) > 0 ? 'right' : 'left';
     return `${inputMode === 'pointer' ? 'Swipe' : 'Swing'} ${aim} to serve`;
   }
 
@@ -471,7 +659,7 @@ async function main() {
       }
       const playerServing = match.server === 'player';
       if (playerServing && (!swing || swing.timestamp < serveAt)) return;
-      const shot = serveShot(match.server, match.serviceSide, playerServing ? swing : null, Math.random() - 0.5);
+      const shot = serveShot(match.server, match.serviceSide, playerServing ? swing : null, Math.random() - 0.5, inputMode === 'pointer');
       delivery = { ...serveFlight(match.server, match.serviceSide, shot), startedAt: now };
       if (!delivery.fault) {
         trackFlight(delivery.ball, now, shot.targetX);
@@ -488,7 +676,7 @@ async function main() {
     scene.setBall(pos);
     if (elapsed < delivery.duration) {
       if (incoming && incomingContact) {
-        scene.setTimingCue({ pos: incomingContact, ...timingCue(now, incoming.idealContactTime) });
+        scene.setTimingCue({ pos: incomingContact, ...timingCue(now, incoming.idealContactTime, contactWindow()) });
       }
       return;
     }
@@ -581,16 +769,18 @@ async function main() {
     } else {
       scene.setArmVisible(false);
     }
-    const playerServing = match.phase === 'serving' && match.server === 'player';
-    if (match.phase === 'menu' || match.phase === 'gameover') {
+    const playerServing = isPlayerServing();
+    if (inputMode === 'pointer') {
+      pendingPointerSwing ??= pointerDetector.flush(now, playerServing, false, online?.serveAvailableAt ?? serveAt);
+    }
+    if (match.phase === 'menu' || match.phase === 'gameover' || online?.snapshot?.phase === 'gameover') {
       hud.hideSwingMeter();
     } else if (inputMode === 'pointer') {
-      const strength = playerServing && pendingPointerSwing
-        ? pointerStrengthForSwingSpeed(pendingPointerSwing.speed)
-        : pointerDetector.strengthAt(now);
+      const strength = Math.max(pointerDetector.strengthAt(now),
+        playerServing && pendingPointerSwing ? POINTER_SERVE_TRIGGER : 0);
       hud.setSwingMeter(
         strength,
-        playerServing ? POINTER_SERVE_THRESHOLD : POINTER_TRIGGER,
+        playerServing ? POINTER_SERVE_TRIGGER : POINTER_TRIGGER,
         playerServing && (servePromptPending || delivery) ? false : undefined,
       );
     } else if (detector) {
@@ -635,10 +825,22 @@ async function main() {
         } else {
           hud.hideOverlay();
           match.calibrated();
-          beginServe(now);
+          if (!online) beginServe(now);
+          else if (online.status !== 'open') {
+            onlineLobby = true;
+            hud.showWaitingOnlineLobby();
+          }
         }
       }
       prevFrame = frame;
+    }
+
+    if (online) {
+      stepOnline(online, now, dt, frame, lost);
+      scene.update(dt);
+      scene.render();
+      requestAnimationFrame(loop);
+      return;
     }
 
     // ---- pause on tracking loss during play ----
@@ -710,14 +912,15 @@ async function main() {
         // player swing? (only a ball on its way to the player can be hit)
         if (match.phase === 'rally' && incoming) {
           if (swing) {
-            const shot = resolveHit(swing, incoming);
+            const shot = resolveHit(swing, incoming, contactWindow());
             if (shot) {
               const off = Math.abs(swing.timestamp - incoming.idealContactTime);
               stats.swings++;
               stats.offSumS += off;
               const perfect = off < 0.05;
+              const timing = perfect ? 'Perfect!' : swing.timestamp < incoming.idealContactTime ? 'Early!' : 'Late!';
               hud.flash(
-                perfect ? 'Perfect!' : swing.timestamp < incoming.idealContactTime ? 'Early!' : 'Late!',
+                swing.shotType === 'flat' ? timing : `${SHOT_LABELS[swing.shotType]}! · ${timing}`,
                 perfect ? 'great' : 'good',
               );
               pendingPerfect = perfect;
@@ -740,7 +943,7 @@ async function main() {
         if (incoming && !pendingShot && ball.vel.z > 0 && incomingContact) {
           scene.setTimingCue({
             pos: incomingContact,
-            ...timingCue(now, incoming.idealContactTime),
+            ...timingCue(now, incoming.idealContactTime, contactWindow()),
           });
         } else {
           scene.setTimingCue(null);
@@ -759,8 +962,9 @@ async function main() {
             if (pendingPerfect) stats.perfects++;
             stats.longestRally = Math.max(stats.longestRally, rally);
             launch({ x: ball.pos.x, y: Math.max(ball.pos.y, 0.8), z: ball.pos.z }, pendingShot, now);
-          } else if (incoming && now <= incoming.idealContactTime + CONTACT_WINDOW_S) {
-            // grace: swing may still arrive this window — keep flying briefly
+          } else if (incoming && awaitingReturn(now, incoming.idealContactTime, contactWindow(),
+            inputMode === 'pointer' ? pointerDetector.pendingReturnAt : undefined)) {
+            // The window is still open, or an on-time pointer stroke is being classified.
           } else {
             // missed
             awardPoint('cpu');
@@ -896,27 +1100,36 @@ async function main() {
     (window as unknown as Record<string, unknown>).__wt = {
       characters: () => scene.characterState(),
       state: () => ({
-        phase: match.phase,
-        idealContactTime: incoming?.idealContactTime ?? null,
+        phase: online?.snapshot && inputMode && match.phase !== 'calibration' ? online.snapshot.phase : match.phase,
+        idealContactTime: online ? (
+          online.snapshot?.contact?.receiver === online.role && !online.snapshot.paused &&
+          online.status === 'open' ? online.localContactAt : null
+        ) : incoming?.idealContactTime ?? null,
         now: performance.now() / 1000,
         difficulty,
-        playerScore: match.playerScore,
-        cpuScore: match.cpuScore,
-        playerGames: match.playerGames,
-        cpuGames: match.cpuGames,
-        server: match.server,
-        serveAttempt: match.serveAttempt,
+        playerScore: online?.snapshot?.scores[online.role] ?? match.playerScore,
+        cpuScore: online?.snapshot?.scores[other(online.role)] ?? match.cpuScore,
+        playerGames: online?.snapshot?.games[online.role] ?? match.playerGames,
+        cpuGames: online?.snapshot?.games[other(online.role)] ?? match.cpuGames,
+        server: online?.snapshot ? online.snapshot.server === online.role ? 'player' : 'cpu' : match.server,
+        serveAttempt: online?.snapshot?.serveAttempt ?? match.serveAttempt,
         serveAt,
-        serveReady: match.phase === 'serving' && match.server === 'player' &&
+        serveReady: online ? online.canServe : match.phase === 'serving' && match.server === 'player' &&
           !delivery && !paused && !servePromptPending,
         inputMode,
-        rally,
+        rally: online?.snapshot?.rally ?? rally,
         demoZ: demo?.pos.z ?? null,
         reportOpen,
+        onlineRole: online?.role ?? null,
+        onlineStatus: online?.status ?? null,
+        onlinePath: online?.path ?? null,
+        shot: online?.snapshot?.contact?.id ?? null,
       }),
     };
   }
 
+  const invite = new URLSearchParams(location.search).get('room')?.toUpperCase();
+  if (invite && /^[A-F0-9]{10}$/.test(invite)) startOnline(invite, 'guest');
   requestAnimationFrame(loop);
 }
 
