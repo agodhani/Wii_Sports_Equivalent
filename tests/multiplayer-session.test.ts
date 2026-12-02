@@ -36,7 +36,7 @@ it('keeps the final score available after the other player disconnects', () => {
     seq: 1, at: 0, phase: 'gameover', paused: false, scores: { host: 0, guest: 0 },
     games: { host: 6, guest: 4 }, server: 'guest', serviceSide: 'deuce',
     serveAttempt: 1, tiebreak: false, serve: null, fault: null,
-    ball: null, contact: null, rally: 0, shotType: null, winner: 'host',
+    ball: null, contact: null, rally: 0, shotType: null, feedback: null, winner: 'host',
   };
   events.message({ type: 'state', state: result });
   events.status('lost');
@@ -135,6 +135,7 @@ it.each([
     expect(guestTransport.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'swing', shotType }));
     expect(returned).toMatchObject({
       scores: { host: 0, guest: 0 }, rally: 2, shotType,
+      feedback: { shot: incoming.id, hitter: 'guest', shotType, timing: offset === 0 ? 'Perfect' : 'Little late' },
       ball: { spin, vel: { z: expect.any(Number) } }, contact: { receiver: 'host' },
     });
     expect(returned!.ball!.vel.z).toBeGreaterThan(0);
@@ -207,7 +208,7 @@ it('uses the same clock offset for drawing and submitting a shot despite later s
     seq: 1, at: 4, phase: 'rally', paused: false, scores: { host: 0, guest: 0 },
     games: { host: 0, guest: 0 }, server: 'host', serviceSide: 'deuce',
     serveAttempt: 1, tiebreak: false, serve: null, fault: null,
-    ball: null, contact: shot, rally: 0, shotType: null, winner: null,
+    ball: null, contact: shot, rally: 0, shotType: null, feedback: null, winner: null,
   };
   events.message({ type: 'state', state: snapshot });
   expect(session.localContactAt).toBeCloseTo(1);

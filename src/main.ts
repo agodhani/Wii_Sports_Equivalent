@@ -128,6 +128,7 @@ async function main() {
   let onlineNotice = '';
   let onlineRally = 0;
   let onlineFault: Fault | null = null;
+  let onlineFeedbackShot = 0;
   let onlineLobby = true;
   let loadingOnlineCamera = false;
 
@@ -262,6 +263,7 @@ async function main() {
     onlineNotice = '';
     onlineRally = 0;
     onlineFault = null;
+    onlineFeedbackShot = 0;
     hud.setOnlineScore(null, role);
     const invite = role === 'host' ? `${location.origin}${location.pathname}?room=${code}` : null;
     hud.showOnlineLobby(code, invite, {
@@ -340,15 +342,22 @@ async function main() {
     if (state.rally !== onlineRally) {
       if (state.rally > onlineRally) {
         sfx.hit(0.5);
-        const shotLabel = state.shotType && state.shotType !== 'flat' ? SHOT_LABELS[state.shotType] : null;
-        if (state.contact?.receiver !== room.role) hud.flash(shotLabel ? `${shotLabel}!` : 'Nice return!', 'good');
-        else {
-          scene.cpuSwing();
-          if (shotLabel) hud.flash(`Opponent: ${shotLabel}`);
-        }
+        if (state.contact?.receiver === room.role) scene.cpuSwing();
       }
       onlineRally = state.rally;
       hud.setRally(onlineRally);
+    }
+    const feedback = state.feedback;
+    if (feedback && feedback.shot > onlineFeedbackShot) {
+      onlineFeedbackShot = feedback.shot;
+      if (feedback.timing === 'Miss') hud.flash('Miss!', 'bad');
+      else {
+        const opponentHit = feedback.hitter !== room.role;
+        const shotLabel = feedback.shotType !== 'flat' ? SHOT_LABELS[feedback.shotType] : null;
+        const timing = `${feedback.timing}!`;
+        const message = shotLabel ? `${shotLabel}! · ${timing}` : timing;
+        hud.flash(opponentHit ? `Opponent: ${message}` : message, feedback.timing === 'Perfect' ? 'great' : 'good');
+      }
     }
     const contact = state.contact?.receiver === room.role ? state.contact : null;
     const ball = state.ball;
@@ -917,8 +926,8 @@ async function main() {
               const off = Math.abs(swing.timestamp - incoming.idealContactTime);
               stats.swings++;
               stats.offSumS += off;
-              const perfect = off < 0.05;
-              const timing = perfect ? 'Perfect!' : swing.timestamp < incoming.idealContactTime ? 'Early!' : 'Late!';
+              const perfect = shot.timing === 'Perfect';
+              const timing = `${shot.timing}!`;
               hud.flash(
                 swing.shotType === 'flat' ? timing : `${SHOT_LABELS[swing.shotType]}! · ${timing}`,
                 perfect ? 'great' : 'good',
