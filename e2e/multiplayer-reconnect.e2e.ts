@@ -5,22 +5,13 @@ const viewport = { width: 800, height: 500 };
 const args = [...GL_ARGS, '--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection'];
 test.use({ viewport, launchOptions: { args } });
 
-async function useLocalIce(page: Page) {
-  // Chromium requires media permission to enumerate all host interfaces, including loopback.
+async function useHostIce(page: Page) {
+  // Allow every local interface, without depending on a public STUN or TURN server.
   await page.context().grantPermissions(['microphone'], { origin: BASE });
   await page.addInitScript(() => {
     window.RTCPeerConnection = class extends RTCPeerConnection {
       constructor(config?: RTCConfiguration) {
         super({ ...config, iceServers: [] });
-        this.addEventListener('icecandidate', (event) => {
-          if (event.candidate && event.candidate.address !== '127.0.0.1') event.stopImmediatePropagation();
-        });
-      }
-
-      override setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void> {
-        const sdp = description.sdp?.split('\r\n')
-          .filter((line) => !line.startsWith('a=candidate:') || line.split(' ')[4] === '127.0.0.1').join('\r\n');
-        return super.setRemoteDescription({ ...description, sdp });
       }
     };
   });
@@ -44,7 +35,7 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
         createOffer(): Promise<RTCSessionDescriptionInit> { return new Promise(() => {}); }
       };
     });
-  } else await useLocalIce(host);
+  } else await useHostIce(host);
   await openGame(host);
   await host.locator('#home-multi').click();
   await expect(host.locator('#online-status')).toHaveText('Waiting for your opponent to join');
@@ -54,7 +45,7 @@ async function reconnectPreservesScore(host: Page, path: 'direct' | 'relayed') {
   const guestBrowser = await chromium.launch({ args });
   try {
     const guest = await guestBrowser.newPage({ viewport });
-    if (path === 'direct') await useLocalIce(guest);
+    if (path === 'direct') await useHostIce(guest);
     let signaling: { page: WebSocketRoute; server: WebSocketRoute } | undefined;
     let allowConnection = Promise.resolve();
     await guest.routeWebSocket('**/tennis-signal', async (route) => {
