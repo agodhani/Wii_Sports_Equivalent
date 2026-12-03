@@ -1,6 +1,6 @@
 import { test, expect, openGame, state, waitForPhase, swingAtNextBall, swingServe, isShown, hudFps, SOFT_SERVE_DISTANCE } from './helpers';
 
-const HIT_FLASHES = ['Perfect!', 'Early!', 'Late!'];
+const HIT_FLASHES = ['Perfect!', 'Close!', 'Little early!', 'Little late!'];
 const SERVE_READY_TIMEOUT = 30_000;
 
 test('pointer mode: match starts, swings register, misses score for CPU', async ({ page }) => {
@@ -73,7 +73,7 @@ test('quick touch swipe counts from primary touchdown and ignores a second finge
 
   const { contact, flash, timing } = await swingAtNextBall(page, null, 1, -0.55, true);
   expect(contact, `Touch swipe did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
-  expect(flash, `Wrong touch shot: ${JSON.stringify(timing)}`).toMatch(/^Slice! · (Perfect|Early|Late)!$/);
+  expect(flash, `Wrong touch shot: ${JSON.stringify(timing)}`).toMatch(/^Slice! · (Perfect|Close|Little early|Little late)!$/);
 });
 
 for (const [label, slope, dir] of [['Topspin', 0.55, 1], ['Lob', 1.35, -1], ['Slice', -0.55, 1]] as const) {
@@ -86,7 +86,7 @@ for (const [label, slope, dir] of [['Topspin', 0.55, 1], ['Lob', 1.35, -1], ['Sl
     const { flash, visibleFlash, timing, contact } = await swingAtNextBall(page, null, dir, slope);
     expect(contact, `${label} did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
     expect(visibleFlash ?? '', `${label} never appeared: ${flash} ${JSON.stringify(timing)}`).toMatch(
-      new RegExp(`^${label}! · (Perfect|Early|Late)!$`),
+      new RegExp(`^${label}! · (Perfect|Close|Little early|Little late)!$`),
     );
   });
 }
@@ -96,7 +96,7 @@ test('a return that starts sideways and then brushes upward keeps its topspin', 
   await page.click('#home-pointer');
   const { contact, flash, timing } = await swingAtNextBall(page, null, 1, 1.35, false, undefined, true);
   expect(contact, `Topspin brush did not connect: ${flash} ${JSON.stringify(timing)}`).toBe(true);
-  expect(flash).toMatch(/^Topspin! · (Perfect|Early|Late)!$/);
+  expect(flash).toMatch(/^Topspin! · (Perfect|Close|Little early|Little late)!$/);
 });
 
 test('player swings to serve, gets two attempts, and changes court after a double fault', async ({ page }) => {

@@ -346,8 +346,13 @@ describe('multiplayer singles', () => {
     expect(guest.accept(scored)).toBe(false);
     expect(guest.accept({ ...scored, seq: scored.seq + 1, ball: { pos: null } })).toBe(false);
     expect(guest.accept({ ...scored, seq: scored.seq + 1, shotType: 'unknown' })).toBe(false);
+    expect(guest.accept({
+      ...scored, seq: scored.seq + 1, feedback: { shot: first.id, hitter: 'host', timing: 'unknown', shotType: 'flat' },
+    })).toBe(false);
     expect(guest.accept({ ...before, seq: scored.seq + 1, ball: { ...before.ball, spin: 'topspin' } })).toBe(false);
-    expect(guest.snapshot).toMatchObject({ scores: { host: 0, guest: 1 }, phase: 'serving' });
+    expect(guest.snapshot).toMatchObject({
+      scores: { host: 0, guest: 1 }, phase: 'serving', feedback: { shot: first.id, hitter: 'host', timing: 'Miss' },
+    });
   });
 
   it.each([

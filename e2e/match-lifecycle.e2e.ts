@@ -2,7 +2,7 @@ import { test, expect, openGame, state, waitForPhase, swingAtNextBall, loseMatch
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
-const HIT_FLASHES = ['Perfect!', 'Early!', 'Late!'];
+const HIT_FLASHES = ['Perfect!', 'Close!', 'Little early!', 'Little late!'];
 
 test('match end → report → share → rematch → records survive reload', async ({ page }) => {
   test.setTimeout(180_000);

@@ -1,4 +1,5 @@
 import type { Handedness, SwingEvent } from '../types';
+import { RETURN_TIMINGS, type ReturnTiming } from '../game/hit';
 import { Singles, swingInput, type Serve, type ServeInput, type Snapshot, type SwingInput } from './singles';
 import { openRoom, type ConnectionStatus, type Role, type Transport } from './transport';
 
@@ -30,6 +31,9 @@ export class StateSync {
     if (!object(v) || !counter(v.seq) || v.seq <= (this.snapshot?.seq ?? 0) ||
         !finite(v.at) || (v.phase !== 'serving' && v.phase !== 'rally' && v.phase !== 'gameover') ||
         typeof v.paused !== 'boolean' || !counter(v.rally) || (v.shotType !== null && !isShotType(v.shotType)) ||
+        (v.feedback !== null && (!object(v.feedback) || !counter(v.feedback.shot) ||
+          !isRole(v.feedback.hitter) || !RETURN_TIMINGS.includes(v.feedback.timing as ReturnTiming) ||
+          (v.feedback.timing !== 'Miss' && !isShotType(v.feedback.shotType)))) ||
         !object(v.scores) ||
         !counter(v.scores.host) || !counter(v.scores.guest) || (v.winner !== null && !isRole(v.winner)) ||
         !object(v.games) || !counter(v.games.host) || !counter(v.games.guest) || !isRole(v.server) ||
@@ -203,7 +207,8 @@ export class SinglesSession {
       this.updateServe(state.serve);
       if (now - this.lastSent >= SYNC_INTERVAL || state.phase !== previous?.phase ||
           state.paused !== previous.paused || state.contact?.id !== previous.contact?.id ||
-          state.serve?.id !== previous.serve?.id || state.fault !== previous.fault) {
+          state.serve?.id !== previous.serve?.id || state.fault !== previous.fault ||
+          state.feedback?.shot !== previous.feedback?.shot) {
         this.lastSent = now;
         this.transport.send({ type: 'state', state });
       }

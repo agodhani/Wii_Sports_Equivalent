@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { resolveHit, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from '../src/game/hit';
+import { launchBall, stepBall, BALL_RADIUS } from '../src/game/ball';
+import { resolveHit, returnTiming, CONTACT_WINDOW_S, POINTER_CONTACT_WINDOW_S, type IncomingBall } from '../src/game/hit';
 import type { SwingEvent } from '../src/types';
 
 const incoming: IncomingBall = { idealContactTime: 10, ballSide: 'forehand' };
@@ -9,6 +10,38 @@ const swing = (over: Partial<SwingEvent> = {}): SwingEvent => ({
 });
 
 describe('resolveHit', () => {
+  it.each([POINTER_CONTACT_WINDOW_S, CONTACT_WINDOW_S])('grades both sides of a %ss timing window', (window) => {
+    for (const sign of [-1, 1]) {
+      const earlyOrLate = sign < 0 ? 'Little early' : 'Little late';
+      const grade = (offset: number) => returnTiming((10 + sign * offset) - 10, window);
+      expect(grade(window * 0.2)).toBe('Perfect');
+      expect(grade(window * 0.2 + 0.001)).toBe('Close');
+      expect(grade(window * 0.5)).toBe('Close');
+      expect(grade(window * 0.5 + 0.001)).toBe(earlyOrLate);
+      expect(grade(window)).toBe(earlyOrLate);
+      expect(grade(window + 0.001)).toBe('Miss');
+    }
+  });
+
+  it.each(['flat', 'topspin', 'slice', 'lob'] as const)('scales %s pace without changing depth or losing net clearance at the edge', (shotType) => {
+    const shots = [0, 0.04, 0.08, -0.08, 0.12, 0.2].map((offset) =>
+      resolveHit(swing({ shotType, timestamp: 10 + offset }), incoming, POINTER_CONTACT_WINDOW_S)!);
+    const [ideal, perfect, close, early, late, edge] = shots;
+    expect(shots.map((shot) => shot.timing)).toEqual(['Perfect', 'Perfect', 'Close', 'Close', 'Little late', 'Little late']);
+    expect(perfect.flightTime).toBeCloseTo(ideal.flightTime, 10);
+    expect(early.flightTime).toBeCloseTo(close.flightTime, 10);
+    expect(close.flightTime).toBeGreaterThan(perfect.flightTime);
+    expect(late.flightTime).toBeGreaterThan(close.flightTime);
+    expect(edge.flightTime).toBeGreaterThan(late.flightTime);
+    expect(shots.every((shot) => shot.targetZ === ideal.targetZ)).toBe(true);
+    for (const speed of [4, 12]) {
+      const edgeShot = resolveHit(swing({ shotType, timestamp: 10.2, speed }), incoming, POINTER_CONTACT_WINDOW_S)!;
+      let ball = launchBall({ x: 0, y: 0.8, z: 9.8 }, edgeShot);
+      while (ball.pos.z > 0) ball = stepBall(ball, 0.05);
+      expect(ball.pos.y - BALL_RADIUS).toBeGreaterThan(0.98);
+    }
+  });
+
   it('returns a shot for a perfect swing', () => {
     const shot = resolveHit(swing(), incoming);
     expect(shot).not.toBeNull();

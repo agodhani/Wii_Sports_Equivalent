@@ -41,19 +41,31 @@ test('two browsers join a room, trade returns, agree on the score and handle a d
     await serveWhenReady(guest, false, SOFT_SERVE_DISTANCE);
     const hostSwing = await swingAtNextBall(host);
     expect(hostSwing.timing).not.toBeNull();
-    const [guestSwing] = await Promise.all([
+    const hostFlash = host.locator('#flash');
+    const guestFlash = guest.locator('#flash');
+    const [guestSwing, hostLabel, guestLabel] = await Promise.all([
       swingAtNextBall(guest, null, -1, 0.55),
-      expect(host.locator('#flash')).toHaveText('Opponent: Topspin', { timeout: 12_000 }),
+      expect(hostFlash).toHaveText(/^Opponent: Topspin! · (Perfect|Close|Little early|Little late)!$/, { timeout: 12_000 })
+        .then(() => hostFlash.textContent()),
+      expect(guestFlash).toHaveText(/^Topspin! · (Perfect|Close|Little early|Little late)!$/, { timeout: 12_000 })
+        .then(async () => {
+          await expect(guestFlash).toHaveCSS('opacity', '1');
+          return guestFlash.textContent();
+        }),
     ]);
     expect(guestSwing.contact).toBe(true);
     expect(guestSwing.timing).not.toBeNull();
-    expect(guestSwing.visibleFlash).toBe('Topspin!');
+    expect(`Opponent: ${guestLabel}`).toBe(hostLabel);
     await Promise.all([awaitRally(host, 2), awaitRally(guest, 2)]);
     await Promise.all([
       awaitScore(host, 0, 1),
       awaitScore(guest, 1, 0),
       host.screenshot({ path: info.outputPath('multiplayer-host.png') }),
       guest.screenshot({ path: info.outputPath('multiplayer-guest.png') }),
+    ]);
+    await Promise.all([
+      expect(hostFlash).toHaveText('Miss!'),
+      expect(guest.locator('#flash')).toHaveText('Miss!'),
     ]);
     await expect(guest.locator('#score-serve')).toHaveText('You serve · Ad court · First serve');
 

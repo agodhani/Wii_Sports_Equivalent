@@ -128,7 +128,7 @@ export async function swingAtNextBall(
 }> {
   // A 0.36-viewport flick over 80 ms (~4.5 widths/s, well past the 1.2
   // trigger) starting 60 ms before ideal: the detector trips ~30 ms in, which
-  // lands inside the ±50 ms Perfect band.
+  // lands inside the pointer's ±40 ms Perfect band.
   //
   // Frame-rate independent: on CI the software-rendered game runs at ~9 fps,
   // The renderer can stall past the intended start. These synthetic pointer

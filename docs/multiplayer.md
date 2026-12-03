@@ -12,11 +12,15 @@ fault awards the point to your opponent. The host validates guest serves
 and decides ball flight, faults, and scoring. No webcam video or pose
 landmarks are sent to the peer or signaling server.
 Flat shots, topspin, lobs, and slices use the same gestures as solo play.
-Both players see a label when an opponent or their own return uses a special shot.
-In mouse/touch mode, returns count within 200 ms of the contact cue on either
-side. Serves need only a gentle sideways swipe: if you aim toward the prompted
-box, the game gives the ball enough power to clear the net. Wrong-way serves
-still fault. Camera swing timing and power are unchanged.
+In both modes, **Perfect** returns travel fastest for the same swing and shot
+type. The host judges the timing online, so both players see the same result.
+In mouse/touch play, **Perfect** is within 40 ms of the contact cue, **Close**
+within 100 ms, and **Little early** or **Little late** up to the 200 ms limit.
+The corresponding camera limits are 30, 75, and 150 ms. A ball that goes
+unreturned is a **Miss**. Mouse/touch serves need only a gentle sideways swipe:
+if you aim toward the prompted box, the game gives the ball enough power to
+clear the net. Wrong-way serves
+still fault. Serving is unaffected by return timing.
 
 If the connection drops, the match pauses. The open tabs try to reconnect; if
 the peer is still unavailable after eight seconds, the match ends and returns
